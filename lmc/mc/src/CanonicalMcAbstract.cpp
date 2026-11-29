@@ -34,13 +34,11 @@ CanonicalMcAbstract::CanonicalMcAbstract(cfg::Config config,
                  0,
                  temperature,
                  element_set,
-                 json_coefficients_filename,
                  "cmc_log.txt",
                  seed),
-      energy_change_predictor_(json_coefficients_filename,
-                               config_,
-                               element_set),
+      energy_predictor_(json_coefficients_filename, config_),
       atom_index_selector_(0, config_.GetNumAtoms() - 1) {
+  absolute_energy_ = energy_predictor_.GetEnergy(config_);
 }
 std::pair<size_t, size_t> CanonicalMcAbstract::GenerateLatticeIdJumpPair() {
   size_t lattice_id1, lattice_id2;

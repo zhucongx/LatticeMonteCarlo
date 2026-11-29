@@ -1,6 +1,23 @@
 #include "CanonicalMcOmp.h"
 #include <omp.h>
 namespace mc {
+namespace {
+// The sites of the FCC lattice with every coordinate between -reach and reach, in units of half the lattice constant.
+std::vector<pred::Offset> OffsetsWithinReach(const int reach) {
+  std::vector<pred::Offset> offsets;
+  for (int x = -reach; x <= reach; ++x) {
+    for (int y = -reach; y <= reach; ++y) {
+      for (int z = -reach; z <= reach; ++z) {
+        if ((x + y + z) % 2 == 0) {
+          offsets.push_back({x, y, z});
+        }
+      }
+    }
+  }
+  return offsets;
+}
+}    // namespace
+
 CanonicalMcOmp::CanonicalMcOmp(cfg::Config config,
                                const unsigned long long int log_dump_steps,
                                const unsigned long long int config_dump_steps,
@@ -22,7 +39,8 @@ CanonicalMcOmp::CanonicalMcOmp(cfg::Config config,
                           temperature,
                           element_set,
                           json_coefficients_filename,
-                          seed) {
+                          seed),
+      offsets_within_reach_(OffsetsWithinReach(energy_predictor_.GetReach())) {
   if (world_size_ != 1) {
     if (world_rank_ == 0) {
       std::cout << "Must use 1 process for CanonicalMcOmp. Terminating...\n" << std::endl;
@@ -57,26 +75,17 @@ void CanonicalMcOmp::BuildEventVector() {
     if (ct == 50) {
       break;
     }
+    const auto &frame = energy_predictor_.GetFrame();
     for (auto selected_lattice_index: {lattice_id_jump_pair.first, lattice_id_jump_pair.second}) {
-      unavailable_position_.emplace(selected_lattice_index);
-      std::copy(config_.GetFirstNeighborsAdjacencyList().at(selected_lattice_index).begin(),
-                config_.GetFirstNeighborsAdjacencyList().at(selected_lattice_index).end(),
-                std::inserter(unavailable_position_,
-                              unavailable_position_.end()));
-      std::copy(config_.GetSecondNeighborsAdjacencyList().at(selected_lattice_index).begin(),
-                config_.GetSecondNeighborsAdjacencyList().at(selected_lattice_index).end(),
-                std::inserter(unavailable_position_,
-                              unavailable_position_.end()));
-      std::copy(config_.GetThirdNeighborsAdjacencyList().at(selected_lattice_index).begin(),
-                config_.GetThirdNeighborsAdjacencyList().at(selected_lattice_index).end(),
-                std::inserter(unavailable_position_,
-                              unavailable_position_.end()));
+      for (const auto &offset: offsets_within_reach_) {
+        unavailable_position_.emplace(frame.SiteAt(selected_lattice_index, offset));
+      }
     }
     event_vector_.emplace_back(lattice_id_jump_pair, 0);
   }
 #pragma omp parallel for default(none)
   for (auto &event: event_vector_) {
-    event.second = energy_change_predictor_.GetDeFromLatticeIdPair(config_, event.first);
+    event.second = energy_predictor_.GetDeFromLatticeIdPair(config_, event.first);
   }
 }
 void CanonicalMcOmp::Simulate() {

@@ -1,5 +1,4 @@
 #include "McAbstract.h"
-#include "EnergyPredictor.h"
 #include <algorithm>
 #include <cstdint>
 #include <mpi.h>
@@ -16,7 +15,8 @@ std::mt19937_64 MakeGenerator(const unsigned long long int seed, const unsigned 
   return std::mt19937_64(sequence);
 }
 
-// The energy model only has terms for the vacancy and the species of element_set.
+// A run is set up for the elements of element_set and the vacancy. The energy model checks on its own that the
+// elements of the configuration are among the species of its file.
 cfg::Config RequireElementsOfModel(cfg::Config config, const std::set<Element> &element_set) {
   for (const auto &element: config.GetElementSetWithoutVacancy()) {
     if (element_set.find(element) == element_set.end()) {
@@ -51,7 +51,6 @@ McAbstract::McAbstract(cfg::Config config,
                        const double restart_time,
                        const double temperature,
                        const std::set<Element> &element_set,
-                       const std::string &json_coefficients_filename,
                        const std::string &log_filename,
                        const unsigned long long int seed)
     : config_(RequireElementsOfModel(std::move(config), element_set)),
@@ -60,7 +59,6 @@ McAbstract::McAbstract(cfg::Config config,
       maximum_steps_(maximum_steps),
       steps_(restart_steps),
       energy_(restart_energy),
-      absolute_energy_(pred::EnergyPredictor(json_coefficients_filename, element_set).GetEnergy(config_)),
       time_(restart_time),
       temperature_(temperature),
       beta_(1.0 / constants::kBoltzmann / temperature_),

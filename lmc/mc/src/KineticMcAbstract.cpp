@@ -1,5 +1,7 @@
 #include "KineticMcAbstract.h"
 
+#include "EnergyPredictor.h"
+
 #include <algorithm>
 #include <sstream>
 
@@ -43,7 +45,6 @@ KineticMcFirstAbstract::KineticMcFirstAbstract(cfg::Config config,
                  restart_time,
                  temperature,
                  element_set,
-                 json_coefficients_filename,
                  "kmc_log.txt",
                  seed),
       vacancy_migration_predictor_lru_(json_coefficients_filename, config_, element_set, 100000),
@@ -53,7 +54,9 @@ KineticMcFirstAbstract::KineticMcFirstAbstract(cfg::Config config,
       is_early_stop_(is_early_stop),
       is_solute_disp_(is_solute_disp),
       solvent_element_(config_.GetSolventElement()),
-      total_solute_mass_(config_.GetTotalSoluteMass()) {}
+      total_solute_mass_(config_.GetTotalSoluteMass()) {
+  absolute_energy_ = pred::EnergyPredictor(json_coefficients_filename, element_set).GetEnergy(config_);
+}
 
 KineticMcFirstAbstract::~KineticMcFirstAbstract() = default;
 

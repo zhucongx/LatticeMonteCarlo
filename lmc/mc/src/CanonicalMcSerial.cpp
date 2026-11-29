@@ -43,7 +43,7 @@ void CanonicalMcSerial::Simulate() {
   // while (steps_ <= maximum_steps_ * static_cast<unsigned long long int>(initial_temperature_ / decrement_temperature_ + 1)) {
   while (steps_ <= maximum_steps_) {
     auto lattice_id_jump_pair = GenerateLatticeIdJumpPair();
-    auto dE = energy_change_predictor_.GetDeFromLatticeIdPair(config_, lattice_id_jump_pair);
+    auto dE = energy_predictor_.GetDeFromLatticeIdPair(config_, lattice_id_jump_pair);
     thermodynamic_averaging_.AddEnergy(energy_);
     Dump();
     // UpdateTemperature();

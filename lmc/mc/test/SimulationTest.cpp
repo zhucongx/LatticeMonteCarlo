@@ -1,9 +1,13 @@
+#include "CanonicalMcOmp.h"
 #include "CanonicalMcSerial.h"
 #include "EnergyPredictor.h"
 #include "KineticMcFirstSerial.h"
 #include "KineticMcSecondSerial.h"
+#include "LatticeEnergyPredictor.h"
+#include "SimulatedAnnealing.h"
 #include "VacancyMigrationPredictorQuartic.h"
 #include "cfg/test/TemporaryPath.hpp"
+#include "pred/test/SyntheticClusterModel.hpp"
 #include "pred/test/SyntheticModel.hpp"
 
 #include <algorithm>
@@ -66,6 +70,12 @@ class CapturedErrorOutput {
 };
 
 // The rows of a log file without its header, split into columns.
+// The total energy of a configuration of the cluster model. A configuration read from a file numbers its sites in
+// another order than the one written, so the model is set up for each configuration on its own lattice.
+double TotalEnergy(const std::string &model_filename, const cfg::Config &config) {
+  return pred::LatticeEnergyPredictor(model_filename, config).GetEnergy(config);
+}
+
 std::vector<std::vector<std::string>> ReadLog(const std::filesystem::path &filename) {
   std::ifstream ifs(filename);
   std::vector<std::vector<std::string>> rows;
@@ -123,6 +133,7 @@ class Simulation : public ::testing::Test {
     config_ = pred::MakeTestAlloy();
     model_filename_ =
         pred::WriteModel(directory_ / "model.json", pred::MakeSyntheticModel(config_, pred::TestElementSet()));
+    cluster_model_filename_ = pred::WriteModel(directory_ / "cluster_model.json", pred::test2::MakeRandomModel(71));
     omp_set_num_threads(2);
   }
 
@@ -149,7 +160,7 @@ class Simulation : public ::testing::Test {
   // 2000 trial swaps at 600 K with every step logged and an averaging window of 50 steps.
   static void RunCanonicalMc(const std::string &name, const unsigned long long int seed) {
     const WorkingDirectory working_directory(directory_ / name);
-    CanonicalMcSerial(config_, 1, 1000, 2000, 50, 0, 0, 600, pred::TestElementSet(), model_filename_, seed)
+    CanonicalMcSerial(config_, 1, 1000, 2000, 50, 0, 0, 600, pred::TestElementSet(), cluster_model_filename_, seed)
         .Simulate();
   }
 
@@ -157,6 +168,7 @@ class Simulation : public ::testing::Test {
   static inline std::filesystem::path directory_{};
   static inline cfg::Config config_{};
   static inline std::string model_filename_{};
+  static inline std::string cluster_model_filename_{};
 };
 
 TEST_F(Simulation, KineticMcIsReproducibleForAGivenSeed) {
@@ -327,11 +339,73 @@ TEST_F(Simulation, CanonicalMcLogsEnergyAndItsPlainAverage) {
     ASSERT_NEAR(std::stod(rows[step].at(3)), sum / static_cast<double>(std::min(step + 1, window)), 1e-9)
         << "step " << step;
   }
-  const pred::EnergyPredictor total_energy_predictor(model_filename_, pred::TestElementSet());
   const auto final_config = cfg::Config::ReadConfig((directory_ / "cmc_energy" / "end.cfg.gz").string());
-  EXPECT_NEAR(std::stod(rows.back().at(2)),
-              total_energy_predictor.GetEnergy(final_config) - total_energy_predictor.GetEnergy(config_), 1e-8);
-  EXPECT_NEAR(std::stod(rows.back().at(4)), total_energy_predictor.GetEnergy(final_config), 1e-8);
+  const double final_energy = TotalEnergy(cluster_model_filename_, final_config);
+  EXPECT_NEAR(std::stod(rows.back().at(2)), final_energy - TotalEnergy(cluster_model_filename_, config_), 1e-8);
+  EXPECT_NEAR(std::stod(rows.back().at(4)), final_energy, 1e-8);
+}
+
+// The parallel variant computes the energy changes of several swaps on the same configuration, which is only right
+// if no cluster of the model holds sites of two of them.
+TEST_F(Simulation, CanonicalMcOmpEnergyColumnFollowsTheTotalEnergy) {
+  omp_set_num_threads(4);
+  {
+    const WorkingDirectory working_directory(directory_ / "cmc_omp_energy");
+    // A box of 6 cells has room for several swaps at once that are farther apart than the clusters reach.
+    auto config = cfg::GenerateFCC({6, 6, 6}, Element("Al"));
+    std::mt19937_64 generator(5);
+    for (size_t lattice_id = 0; lattice_id < config.GetNumAtoms(); ++lattice_id) {
+      const auto draw = generator() % 10;
+      if (draw < 2) {
+        config.SetAtomElementTypeAtLattice(lattice_id, Element("Mg"));
+      } else if (draw < 4) {
+        config.SetAtomElementTypeAtLattice(lattice_id, Element("Zn"));
+      }
+    }
+    config.WriteConfig("start.cfg.gz");
+    CanonicalMcOmp(config, 1, 100000, 3000, 50, 0, 0, 600, pred::TestElementSet(), cluster_model_filename_, 3)
+        .Simulate();
+  }
+  omp_set_num_threads(2);
+  const auto start_config = cfg::Config::ReadConfig((directory_ / "cmc_omp_energy" / "start.cfg.gz").string());
+  const auto final_config = cfg::Config::ReadConfig((directory_ / "cmc_omp_energy" / "end.cfg.gz").string());
+  // The last round of swaps may go past the last step; end.cfg.gz is the configuration of the row of that step.
+  const auto rows = ReadLog(directory_ / "cmc_omp_energy" / "cmc_log.txt");
+  const auto last_row =
+      std::find_if(rows.begin(), rows.end(), [](const auto &row) { return row.at(0) == "3000"; });
+  ASSERT_NE(last_row, rows.end());
+  const double start_energy = TotalEnergy(cluster_model_filename_, start_config);
+  const double final_energy = TotalEnergy(cluster_model_filename_, final_config);
+  EXPECT_LT(final_energy, start_energy - 1.0);
+  EXPECT_NEAR(std::stod(last_row->at(2)), final_energy - start_energy, 1e-8);
+  EXPECT_NEAR(std::stod(last_row->at(4)), final_energy, 1e-8);
+}
+
+// Simulated annealing logs the energy against the pure solvent with the solutes at infinite dilution, so the
+// absolute energy and that energy differ by the same number in every row: the energy of the pure solvent plus the
+// chemical potential of every solute atom.
+TEST_F(Simulation, SimulatedAnnealingEnergyIsMeasuredFromTheDiluteSolution) {
+  const WorkingDirectory working_directory(directory_ / "sa_energy");
+  const std::map<Element, size_t> solute_atom_count{{Element("Mg"), 12}, {Element("Zn"), 8}};
+  SimulatedAnnealing({5, 5, 5}, Element("Al"), solute_atom_count, 100, 100000, 3000, 900, cluster_model_filename_,
+                     7)
+      .Simulate();
+  const auto solvent_config = cfg::GenerateFCC({5, 5, 5}, Element("Al"));
+  const pred::LatticeEnergyPredictor predictor(cluster_model_filename_, solvent_config);
+  const auto chemical_potential = predictor.GetChemicalPotential(Element("Al"));
+  const double offset = predictor.GetEnergy(solvent_config) + 12 * chemical_potential.at(Element("Mg")) +
+      8 * chemical_potential.at(Element("Zn"));
+  const auto rows = ReadLog(directory_ / "sa_energy" / "sa_log.txt");
+  ASSERT_GT(rows.size(), 10u);
+  // columns: steps, temperature, energy, lowest_energy, absolute_energy
+  double lowest_energy = std::stod(rows.front().at(2));
+  for (const auto &row: rows) {
+    ASSERT_NEAR(std::stod(row.at(4)) - std::stod(row.at(2)), offset, 1e-8) << "step " << row.at(0);
+    lowest_energy = std::min(lowest_energy, std::stod(row.at(2)));
+  }
+  EXPECT_LT(lowest_energy, std::stod(rows.front().at(2)));
+  const auto lowest_config = cfg::Config::ReadConfig((directory_ / "sa_energy" / "lowest_energy.cfg.gz").string());
+  EXPECT_NEAR(TotalEnergy(cluster_model_filename_, lowest_config) - offset, lowest_energy, 1e-8);
 }
 
 // On a model whose energy changes are so large that many jumps have a negative barrier in one direction, KMC has to
@@ -422,7 +496,7 @@ TEST_F(Simulation, ElementsOutsideElementSetAreRejected) {
   auto with_copper = config_;
   with_copper.SetAtomElementTypeAtLattice(100, Element("Cu"));
   EXPECT_THROW(
-      CanonicalMcSerial(with_copper, 1, 1000, 2000, 50, 0, 0, 600, pred::TestElementSet(), model_filename_, 1),
+      CanonicalMcSerial(with_copper, 1, 1000, 2000, 50, 0, 0, 600, pred::TestElementSet(), cluster_model_filename_, 1),
       std::runtime_error);
   EXPECT_THROW(KineticMcFirstSerial(with_copper, 10, 100, 300, 0, 0, 0, 0, 600, pred::TestElementSet(),
                                     model_filename_, "", false, false, 1),

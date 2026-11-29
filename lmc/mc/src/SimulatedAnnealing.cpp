@@ -1,7 +1,5 @@
 #include "SimulatedAnnealing.h"
 
-#include "EnergyPredictor.h"
-
 #include <chrono>
 #include <utility>
 
@@ -47,11 +45,9 @@ SimulatedAnnealing::SimulatedAnnealing(const Factor_t &factors,
                  0,
                  initial_temperature,
                  GetElementSetFromSolventAndSolute(solvent_element, solute_atom_count),
-                 json_coefficients_filename,
                  "sa_log.txt",
                  seed),
-      energy_change_predictor_(
-          json_coefficients_filename, config_, GetElementSetFromSolventAndSolute(solvent_element, solute_atom_count)),
+      energy_predictor_(json_coefficients_filename, config_),
       atom_index_selector_(0, config_.GetNumAtoms() - 1),
       initial_temperature_(initial_temperature),
       reheat_trigger_steps_(std::max<unsigned long long int>(1ULL, static_cast<unsigned long long>(maximum_steps_ * reheat_trigger_ratio_))),
@@ -59,16 +55,19 @@ SimulatedAnnealing::SimulatedAnnealing(const Factor_t &factors,
       window_size_(std::max<unsigned long long int>(1ULL, static_cast<unsigned long long>(maximum_steps_ * window_ratio_))) {
   // open log file
   ofs_.precision(16);
-  const auto energy_predictor = pred::EnergyPredictor(
-      json_coefficients_filename, GetElementSetFromSolventAndSolute(solvent_element, solute_atom_count));
-  auto chemical_potential = energy_predictor.GetChemicalPotential(solvent_element);
+  const auto chemical_potential = energy_predictor_.GetChemicalPotential(solvent_element);
 
   double energy_change_solution_to_pure_solvent = 0;
   for (const auto &[element, count]: solute_atom_count) {
-    energy_change_solution_to_pure_solvent += chemical_potential[element] * static_cast<double>(count);
+    energy_change_solution_to_pure_solvent += chemical_potential.at(element) * static_cast<double>(count);
   }
-  const double energy_change_cluster_to_pure_solvent =
-      energy_predictor.GetEnergy(config_) - energy_predictor.GetEnergy(cfg::GenerateFCC(factors, solvent_element));
+  // The pure solvent on the same lattice as the configuration, which is what the energy model is set up for.
+  auto solvent_config = config_;
+  for (size_t atom_id = 0; atom_id < solvent_config.GetNumAtoms(); ++atom_id) {
+    solvent_config.SetAtomElementTypeAtAtom(atom_id, solvent_element);
+  }
+  absolute_energy_ = energy_predictor_.GetEnergy(config_);
+  const double energy_change_cluster_to_pure_solvent = absolute_energy_ - energy_predictor_.GetEnergy(solvent_config);
   energy_ = energy_change_cluster_to_pure_solvent - energy_change_solution_to_pure_solvent;
   std::cout << "initial_energy = " << energy_ << std::endl;
   // initialize schedule state related to energy tracking
@@ -176,7 +175,7 @@ void SimulatedAnnealing::Simulate() {
 
     // generate trial move
     const auto lattice_id_jump_pair = GenerateLatticeIdJumpPair();
-    const auto dE = energy_change_predictor_.GetDeFromLatticeIdPair(config_, lattice_id_jump_pair);
+    const auto dE = energy_predictor_.GetDeFromLatticeIdPair(config_, lattice_id_jump_pair);
     // perform Metropolis step at current temperature
     const bool accepted = SelectEvent(lattice_id_jump_pair, dE);
 

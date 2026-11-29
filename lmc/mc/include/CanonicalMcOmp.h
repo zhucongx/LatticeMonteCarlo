@@ -4,7 +4,6 @@
 #include <mpi.h>
 #include <omp.h>
 #include "CanonicalMcAbstract.h"
-#include "EnergyChangePredictorPairSite.h"
 namespace mc {
 
 class CanonicalMcOmp : public CanonicalMcAbstract {
@@ -24,6 +23,10 @@ class CanonicalMcOmp : public CanonicalMcAbstract {
   private:
     void BuildEventVector();
     // helpful properties
+    // The energy changes of the events of one round are computed on the same configuration, so no cluster of the
+    // model may hold sites of two of them: around each chosen site, the sites within the reach of the clusters along
+    // every axis are not available to the other events of the round.
+    const std::vector<pred::Offset> offsets_within_reach_;
     std::vector<std::pair<std::pair<size_t, size_t>, double> > event_vector_{};
     std::unordered_set<size_t> unavailable_position_{};
     size_t num_threads_{};

@@ -1,7 +1,7 @@
 #ifndef LMC_LMC_MC_INCLUDE_SIMULATEDANNEALING_H_
 #define LMC_LMC_MC_INCLUDE_SIMULATEDANNEALING_H_
-#include "CanonicalMcAbstract.h"
-#include "EnergyChangePredictorPair.h"
+#include "LatticeEnergyPredictor.h"
+#include "McAbstract.h"
 
 #include <mpi.h>
 #include <omp.h>
@@ -27,7 +27,7 @@ class SimulatedAnnealing : public McAbstract {
   std::pair<size_t, size_t> GenerateLatticeIdJumpPair();
   bool SelectEvent(const std::pair<size_t, size_t> &lattice_id_jump_pair, double dE);
   // predictors / selectors
-  const pred::EnergyChangePredictorPairSite energy_change_predictor_;
+  const pred::LatticeEnergyPredictor energy_predictor_;
   mutable std::uniform_int_distribution<size_t> atom_index_selector_;
 
   // runtime tracking (energies / progress)

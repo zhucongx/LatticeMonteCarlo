@@ -24,7 +24,6 @@ class McAbstract {
              double restart_time,
              double temperature,
              const std::set<Element> &element_set,
-             const std::string &json_coefficients_filename,
              const std::string &log_filename,
              unsigned long long int seed);
   virtual ~McAbstract();
@@ -42,7 +41,8 @@ class McAbstract {
   // simulation statistics
   unsigned long long int steps_;
   double energy_;
-  double absolute_energy_;
+  // The total energy of config_; each simulation sets it from its energy model and adds every change to it.
+  double absolute_energy_{0.0};
   double time_;
   double temperature_;
   double beta_;
