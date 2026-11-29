@@ -112,6 +112,98 @@ TEST_F(LatticeEnergyPredictorTest, ChangeOfOneSiteChangesTheEnergyByTheDifferenc
   EXPECT_THROW(static_cast<void>(predictor.GetDeFromLatticeIdSite(config, 0, Element("Cu"))), std::invalid_argument);
 }
 
+TEST_F(LatticeEnergyPredictorTest, ChangeOfOneSiteByAtomIdIsTheChangeByLatticeId) {
+  const LatticeEnergyPredictor predictor(model_filename_, config_);
+  const std::vector<Element> elements{Element("Al"), Element("Mg"), Element("Zn"), Element("X")};
+  for (size_t atom_id = 0; atom_id < config_.GetNumAtoms(); atom_id += 7) {
+    for (const auto element : elements) {
+      ASSERT_EQ(predictor.GetDeFromAtomIdSite(config_, atom_id, element),
+                predictor.GetDeFromLatticeIdSite(config_, config_.GetLatticeIdFromAtomId(atom_id), element));
+    }
+  }
+  // An element that is not among the species has no code and would index past the tables.
+  EXPECT_THROW(static_cast<void>(predictor.GetDeFromAtomIdSite(config_, 0, Element("Cu"))), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(predictor.GetDeFromLatticeIdSite(config_, 0, Element("Sn"))), std::invalid_argument);
+}
+
+// The energy of a set of sites is meant for the difference between two configurations that differ only on these
+// sites, as the formation energy of a solute cluster takes it: that difference has to be the difference of the total
+// energies.
+TEST_F(LatticeEnergyPredictorTest, EnergyOfSitesGivesTheDifferenceOfTheTotalEnergies) {
+  const LatticeEnergyPredictor predictor(model_filename_, config_);
+  const auto &frame = predictor.GetFrame();
+  auto solvent_config = config_;
+  for (size_t atom_id = 0; atom_id < solvent_config.GetNumAtoms(); ++atom_id) {
+    solvent_config.SetAtomElementTypeAtAtom(atom_id, Element("Al"));
+  }
+  const double solvent_energy = predictor.GetEnergy(solvent_config);
+  std::mt19937_64 generator(12);
+  std::uniform_int_distribution<size_t> pick(0, config_.GetNumAtoms() - 1);
+  const std::vector<Offset> near_offsets{{1, 1, 0}, {2, 0, 0}, {2, 1, 1}, {1, 0, 1}, {3, 1, 0}, {0, 1, 1}};
+  for (size_t trial = 0; trial < 60; ++trial) {
+    // Compact groups of sites that share clusters, scattered sites, single sites, and sites given twice.
+    std::vector<size_t> atom_id_list{pick(generator)};
+    const size_t size = 1 + trial % 12;
+    while (atom_id_list.size() < size) {
+      const size_t lattice_id = trial % 3 == 0
+          ? pick(generator)
+          : frame.SiteAt(config_.GetLatticeIdFromAtomId(atom_id_list[generator() % atom_id_list.size()]),
+                         near_offsets[generator() % near_offsets.size()]);
+      atom_id_list.push_back(config_.GetAtomIdFromLatticeId(lattice_id));
+    }
+    if (trial % 5 == 0) {
+      atom_id_list.push_back(atom_id_list.front());
+    }
+    // The atoms of the group put into the pure solvent, as the formation energy of a cluster does.
+    auto solute_config = solvent_config;
+    for (const size_t atom_id : atom_id_list) {
+      solute_config.SetAtomElementTypeAtAtom(atom_id, config_.GetElementAtAtomId(atom_id));
+    }
+    ASSERT_NEAR(predictor.GetEnergyOfAtomIdSites(solute_config, atom_id_list) -
+                    predictor.GetEnergyOfAtomIdSites(solvent_config, atom_id_list),
+                predictor.GetEnergy(solute_config) - solvent_energy, 1e-9)
+        << "trial " << trial;
+    // The other way round: the group taken out of the alloy.
+    auto removed_config = config_;
+    std::vector<size_t> lattice_id_list;
+    for (const size_t atom_id : atom_id_list) {
+      removed_config.SetAtomElementTypeAtAtom(atom_id, Element("Al"));
+      lattice_id_list.push_back(config_.GetLatticeIdFromAtomId(atom_id));
+    }
+    ASSERT_NEAR(predictor.GetEnergyOfLatticeIdSites(config_, lattice_id_list) -
+                    predictor.GetEnergyOfLatticeIdSites(removed_config, lattice_id_list),
+                predictor.GetEnergy(config_) - predictor.GetEnergy(removed_config), 1e-9)
+        << "trial " << trial;
+  }
+  // All sites together hold every cluster once.
+  std::vector<size_t> all_sites(config_.GetNumAtoms());
+  for (size_t lattice_id = 0; lattice_id < all_sites.size(); ++lattice_id) {
+    all_sites[lattice_id] = lattice_id;
+  }
+  EXPECT_NEAR(predictor.GetEnergyOfLatticeIdSites(config_, all_sites), predictor.GetEnergy(config_), 1e-9);
+  EXPECT_EQ(predictor.GetEnergyOfLatticeIdSites(config_, {}), 0.0);
+}
+
+TEST_F(LatticeEnergyPredictorTest, ChemicalPotentialIsTheChangeOfOneSiteOfThePureSolvent) {
+  const LatticeEnergyPredictor predictor(model_filename_, config_);
+  for (const std::string solvent : {"Al", "Mg"}) {
+    const auto chemical_potential = predictor.GetChemicalPotential(Element(solvent));
+    ASSERT_EQ(chemical_potential.size(), test2::Species().size());
+    for (const size_t cells : {size_t{4}, size_t{5}}) {
+      const auto pure = cfg::GenerateFCC({cells, cells, cells}, Element(solvent));
+      const LatticeEnergyPredictor predictor_of_box(model_filename_, pure);
+      for (const auto &species : test2::Species()) {
+        const Element element(species);
+        ASSERT_EQ(chemical_potential.count(element), 1u) << species;
+        EXPECT_NEAR(chemical_potential.at(element), predictor_of_box.GetDeFromLatticeIdSite(pure, 17, element), 1e-12)
+            << solvent << " " << species << " " << cells;
+      }
+    }
+    EXPECT_EQ(chemical_potential.at(Element(solvent)), 0.0);
+  }
+  EXPECT_THROW(static_cast<void>(predictor.GetChemicalPotential(Element("Cu"))), std::invalid_argument);
+}
+
 TEST_F(LatticeEnergyPredictorTest, EnergyChangeFromJumpCodesIsTheDifferenceOfTheTotalEnergies) {
   const LatticeEnergyPredictor predictor(model_filename_, config_);
   const JumpSiteTable table(predictor.GetFrame(), predictor.GetJumpOffsets());

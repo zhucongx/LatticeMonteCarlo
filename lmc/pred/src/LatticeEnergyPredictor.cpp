@@ -317,13 +317,18 @@ double LatticeEnergyPredictor::GetDeFromAtomIdPair(const cfg::Config &config,
                                          config.GetLatticeIdFromAtomId(atom_id_pair.second)});
 }
 
-double LatticeEnergyPredictor::GetDeFromLatticeIdSite(const cfg::Config &config, const size_t lattice_id,
-                                                      const Element new_element) const {
-  const uint8_t new_code = code_of_[hash_value(new_element) & 0xFF];
-  if (new_code == 0xFF) {
-    throw std::invalid_argument("LatticeEnergyPredictor: the element " + new_element.GetString() +
+uint8_t LatticeEnergyPredictor::RequireCode(const Element element) const {
+  const uint8_t code = code_of_[hash_value(element) & 0xFF];
+  if (code == 0xFF) {
+    throw std::invalid_argument("LatticeEnergyPredictor: the element " + element.GetString() +
                                 " is not among the species");
   }
+  return code;
+}
+
+double LatticeEnergyPredictor::GetDeFromLatticeIdSite(const cfg::Config &config, const size_t lattice_id,
+                                                      const Element new_element) const {
+  const uint8_t new_code = RequireCode(new_element);
   const size_t m = site_offsets_.size();
   uint8_t before[kMaxSites];
   uint8_t after[kMaxSites];
@@ -342,6 +347,82 @@ double LatticeEnergyPredictor::GetDeFromLatticeIdSite(const cfg::Config &config,
                                   kNoSkip);
   }
   return energy_change;
+}
+
+double LatticeEnergyPredictor::GetDeFromAtomIdSite(const cfg::Config &config, const size_t atom_id,
+                                                   const Element new_element) const {
+  return GetDeFromLatticeIdSite(config, config.GetLatticeIdFromAtomId(atom_id), new_element);
+}
+
+double LatticeEnergyPredictor::GetEnergyOfLatticeIdSites(const cfg::Config &config,
+                                                         const std::vector<size_t> &lattice_id_list) const {
+  std::vector<size_t> sites(lattice_id_list);
+  std::sort(sites.begin(), sites.end());
+  sites.erase(std::unique(sites.begin(), sites.end()), sites.end());
+  // A cluster that holds several of the sites is counted from the one with the lowest lattice id: around each site,
+  // the clusters that hold one of the sites with a lower id are left out.
+  const size_t m = site_offsets_.size();
+  uint8_t codes[kMaxSites];
+  bool counted_elsewhere[kMaxSites];
+  double energy = 0.0;
+  for (const size_t lattice_id : sites) {
+    const uint32_t *around = sites_around_site_.data() + lattice_id * m;
+    for (size_t n = 0; n < m; ++n) {
+      codes[n] = CodeAt(config, around[n]);
+      counted_elsewhere[n] = around[n] < lattice_id && std::binary_search(sites.begin(), sites.end(), around[n]);
+    }
+    energy += site_energy_[codes[0]];
+    for (const auto &orbit : orbits_) {
+      const uint16_t *p = orbit.around_site.data();
+      const uint16_t *end = p + orbit.around_site.size();
+      for (; p != end; p += orbit.size) {
+        size_t code = 0;
+        bool skipped = false;
+        for (size_t i = 0; i < orbit.size; ++i) {
+          skipped = skipped || counted_elsewhere[p[i]];
+          code = code * num_species_ + codes[p[i]];
+        }
+        if (!skipped) {
+          energy += orbit.weights[code];
+        }
+      }
+    }
+  }
+  return energy;
+}
+
+double LatticeEnergyPredictor::GetEnergyOfAtomIdSites(const cfg::Config &config,
+                                                      const std::vector<size_t> &atom_id_list) const {
+  std::vector<size_t> lattice_id_list;
+  lattice_id_list.reserve(atom_id_list.size());
+  for (const size_t atom_id : atom_id_list) {
+    lattice_id_list.push_back(config.GetLatticeIdFromAtomId(atom_id));
+  }
+  return GetEnergyOfLatticeIdSites(config, lattice_id_list);
+}
+
+std::map<Element, double> LatticeEnergyPredictor::GetChemicalPotential(const Element solvent_element) const {
+  const uint8_t solvent = RequireCode(solvent_element);
+  // The surroundings of one site of the pure solvent, before and after the site takes another species.
+  const size_t m = site_offsets_.size();
+  uint8_t before[kMaxSites];
+  uint8_t after[kMaxSites];
+  std::memset(before, solvent, m);
+  std::memset(after, solvent, m);
+  std::map<Element, double> chemical_potential;
+  for (size_t code = 0; code < num_species_; ++code) {
+    double energy_change = 0.0;
+    if (code != solvent) {
+      after[0] = static_cast<uint8_t>(code);
+      energy_change = site_energy_[code] - site_energy_[solvent];
+      for (const auto &orbit : orbits_) {
+        energy_change += SumOfChanges(orbit.size, num_species_, orbit.weights.data(), orbit.around_site, before,
+                                      after, kNoSkip);
+      }
+    }
+    chemical_potential.emplace(Element(species_[code]), energy_change);
+  }
+  return chemical_potential;
 }
 
 double LatticeEnergyPredictor::GetDeFromJumpCodes(const uint8_t *codes) const {

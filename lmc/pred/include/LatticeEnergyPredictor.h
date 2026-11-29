@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <nlohmann/json_fwd.hpp>
 #include <string>
 #include <utility>
@@ -27,6 +28,11 @@ namespace pred {
 // One object answers every question about the energy with the same tables, so the answers agree with each other by
 // construction: a change of energy is the difference of the energies of the two configurations.
 //
+// A configuration handed to a function has to have the lattice of the reference configuration and to hold only
+// elements that are among the species. The constructor checks the reference configuration and the functions that
+// take a new element check that element, but the sites of a configuration are not checked on every call, as that
+// would cost more than the call itself: an element that is not among the species would be read past the tables.
+//
 // All functions are const and may be called from several threads.
 class LatticeEnergyPredictor {
  public:
@@ -37,8 +43,21 @@ class LatticeEnergyPredictor {
                                               const std::pair<size_t, size_t> &lattice_id_pair) const;
   [[nodiscard]] double GetDeFromAtomIdPair(const cfg::Config &config,
                                            const std::pair<size_t, size_t> &atom_id_pair) const;
-  // One site takes another element.
+  // One site takes another element. Throws std::invalid_argument if the element is not among the species.
   [[nodiscard]] double GetDeFromLatticeIdSite(const cfg::Config &config, size_t lattice_id, Element new_element) const;
+  [[nodiscard]] double GetDeFromAtomIdSite(const cfg::Config &config, size_t atom_id, Element new_element) const;
+  // The energy that a set of sites takes part in: the site energies of these sites and the weights of all clusters
+  // that hold at least one of them, each cluster once. Two configurations that differ only on these sites differ in
+  // total energy by exactly the difference of these numbers, because every other cluster is the same in both. A site
+  // given twice counts once.
+  [[nodiscard]] double GetEnergyOfLatticeIdSites(const cfg::Config &config,
+                                                 const std::vector<size_t> &lattice_id_list) const;
+  [[nodiscard]] double GetEnergyOfAtomIdSites(const cfg::Config &config, const std::vector<size_t> &atom_id_list) const;
+  // For every species, the vacancy included, the energy change of putting it on one site of the pure solvent; 0 for
+  // the solvent itself. It is computed from the tables for the infinite crystal, which every box the constructor
+  // accepts gives as well, as no cluster meets its own image. Throws std::invalid_argument if the solvent is not
+  // among the species.
+  [[nodiscard]] std::map<Element, double> GetChemicalPotential(Element solvent_element) const;
 
   // For a model of the jumps and its cache. The energy change of the exchange of two first neighbours is a function
   // of the elements on the sites at GetJumpOffsets() in the frame of the jump (see LatticeFrame.h); the first two
@@ -67,6 +86,8 @@ class LatticeEnergyPredictor {
   }
   // Position of the offset in site_offsets_, or -1.
   [[nodiscard]] int PositionOfOffset(const Offset &offset) const;
+  // Code of an element that has to be among the species; throws std::invalid_argument otherwise.
+  [[nodiscard]] uint8_t RequireCode(Element element) const;
 
   struct Orbit {
     size_t size{};
