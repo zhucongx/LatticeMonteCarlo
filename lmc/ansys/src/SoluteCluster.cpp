@@ -67,7 +67,7 @@ SoluteCluster::SoluteCluster(const cfg::Config &config,
                              std::set<Element> element_set,
                              size_t smallest_cluster_criteria,
                              size_t solvent_bond_criteria,
-                             const pred::EnergyPredictor &energy_predictor,
+                             const pred::LatticeEnergyPredictor &energy_predictor,
                              const std::map<Element, double> &chemical_potential_map)
     : config_(config),
       solvent_config_(config),
@@ -403,9 +403,11 @@ double SoluteCluster::GetFormationEnergy(const std::vector<size_t> &cluster_atom
     solute_config.SetAtomElementTypeAtAtom(atom_id, element);
     energy_change_solution_to_pure_solvent += chemical_potential_map_.at(element);
   }
+  // The two configurations differ only on the sites of the cluster, so the energy these sites take part in gives the
+  // difference of their total energies.
   const double energy_change_cluster_to_pure_solvent =
-      energy_predictor_.GetEnergyOfCluster(solute_config, cluster_atom_id_list) -
-      energy_predictor_.GetEnergyOfCluster(solvent_config_, cluster_atom_id_list);
+      energy_predictor_.GetEnergyOfAtomIdSites(solute_config, cluster_atom_id_list) -
+      energy_predictor_.GetEnergyOfAtomIdSites(solvent_config_, cluster_atom_id_list);
   return energy_change_cluster_to_pure_solvent - energy_change_solution_to_pure_solvent;
 }
 

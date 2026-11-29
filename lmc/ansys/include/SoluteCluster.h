@@ -5,7 +5,7 @@
 #include <vector>
 
 #include "Config.h"
-#include "EnergyPredictor.h"
+#include "LatticeEnergyPredictor.h"
 #include <nlohmann/json.hpp>
 
 namespace ansys {
@@ -16,7 +16,7 @@ class SoluteCluster {
                 std::set<Element> element_set,
                 size_t smallest_cluster_criteria,
                 size_t solvent_bond_criteria,
-                const pred::EnergyPredictor &energy_predictor,
+                const pred::LatticeEnergyPredictor &energy_predictor,
                 const std::map<Element, double> &chemical_potential_map);
 
   void GetClustersInfo(nlohmann::json &frame_info,
@@ -46,7 +46,7 @@ class SoluteCluster {
   const std::set<Element> element_set_;
   const size_t smallest_cluster_criteria_;
   const size_t solvent_bond_criteria_;
-  const pred::EnergyPredictor &energy_predictor_;
+  const pred::LatticeEnergyPredictor &energy_predictor_;
   const std::map<Element, double> chemical_potential_map_;
 };
 }    // namespace ansys

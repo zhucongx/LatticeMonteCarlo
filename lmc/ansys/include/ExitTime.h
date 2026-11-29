@@ -2,10 +2,10 @@
 #define LMC_LMC_ANSYS_INCLUDE_EXITTIME_H
 
 #include "Config.h"
-#include "EnergyPredictor.h"
-#include "EnergyChangePredictorPairSite.h"
-#include "VacancyMigrationPredictorQuartic.h"
+#include "LatticeEnergyPredictor.h"
+#include "VacancyMigrationPredictor.h"
 
+#include <boost/functional/hash.hpp>
 #include <nlohmann/json.hpp>
 
 namespace ansys {
@@ -16,9 +16,8 @@ class ExitTime {
            std::set<Element> element_set,
            const double escape_temperature, // use this for Markov chain escape time
            const double current_temperature,  // use this for vacancy concentration
-           const pred::EnergyPredictor &energy_predictor_,
-           const pred::VacancyMigrationPredictorQuartic &vacancy_migration_predictor,
-           const pred::EnergyChangePredictorPairSite &energy_change_predictor_site,
+           const pred::LatticeEnergyPredictor &energy_predictor,
+           const pred::VacancyMigrationPredictor &vacancy_migration_predictor,
            const std::map<Element, double> &chemical_potential);
 
   void GetExitTimeInfo(nlohmann::json &frame_info,
@@ -56,9 +55,8 @@ class ExitTime {
   const std::set<Element> element_set_;
   const double beta_escape_;
   const double beta_current_;
-  const pred::EnergyPredictor &energy_predictor_;
-  const pred::VacancyMigrationPredictorQuartic &vacancy_migration_predictor_;
-  const pred::EnergyChangePredictorPairSite &energy_change_predictor_pair_site_;
+  const pred::LatticeEnergyPredictor &energy_predictor_;
+  const pred::VacancyMigrationPredictor &vacancy_migration_predictor_;
   const std::map<Element, double> chemical_potential_;
 };
 }    // namespace ansys

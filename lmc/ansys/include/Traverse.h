@@ -1,11 +1,9 @@
 #ifndef LMC_LMC_ANSYS_INCLUDE_TRAVERSE_H_
 #define LMC_LMC_ANSYS_INCLUDE_TRAVERSE_H_
-#include "EnergyChangePredictorPairSite.h"
-#include "EnergyPredictor.h"
 #include "ExitTime.h"
 #include "ShortRangeOrder.h"
 #include "SoluteCluster.h"
-#include "VacancyMigrationPredictorQuartic.h"
+#include "VacancyMigrationPredictor.h"
 
 #include <nlohmann/json.hpp>
 
@@ -49,9 +47,9 @@ class Traverse {
 
   const std::string log_type_;
   const std::string config_type_;
-  const pred::EnergyPredictor energy_predictor_;
-  const pred::VacancyMigrationPredictorQuartic vacancy_migration_predictor_;
-  const pred::EnergyChangePredictorPairSite energy_change_predictor_pair_site_;
+  // Barriers of the jumps; its energy model gives the energies. Both are set up for the lattice of the first frame:
+  // GetConfig() gives every frame the same numbering of the sites.
+  const pred::VacancyMigrationPredictor vacancy_migration_predictor_;
 };
 
 }    // namespace ansys

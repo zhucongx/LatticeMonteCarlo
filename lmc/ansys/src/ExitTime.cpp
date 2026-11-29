@@ -8,18 +8,16 @@ ExitTime::ExitTime(const cfg::Config &config,
                    std::set<Element> element_set,
                    const double escape_temperature,
                    const double current_temperature,
-                   const pred::EnergyPredictor &energy_predictor_,
-                   const pred::VacancyMigrationPredictorQuartic &vacancy_migration_predictor,
-                   const pred::EnergyChangePredictorPairSite &energy_change_predictor_site,
+                   const pred::LatticeEnergyPredictor &energy_predictor,
+                   const pred::VacancyMigrationPredictor &vacancy_migration_predictor,
                    const std::map<Element, double> &chemical_potential)
     : config_(config),
       solvent_element_(solvent_element),
       element_set_(std::move(element_set)),
       beta_escape_(1.0 / constants::kBoltzmann / escape_temperature),
       beta_current_(1.0 / constants::kBoltzmann / current_temperature),
-      energy_predictor_(energy_predictor_),
+      energy_predictor_(energy_predictor),
       vacancy_migration_predictor_(vacancy_migration_predictor),
-      energy_change_predictor_pair_site_(energy_change_predictor_site),
       chemical_potential_(chemical_potential) {}
 
 void ExitTime::GetExitTimeInfo(nlohmann::json &frame_info,
@@ -419,7 +417,7 @@ std::map<Element, std::vector<double>> ExitTime::GetBindingEnergy() const {
       const auto potential_change =
           chemical_potential_.at(Element("X")) - chemical_potential_.at(this_config.GetElementAtAtomId(atom_id));
       const auto energy_change =
-          energy_change_predictor_pair_site_.GetDeFromAtomIdSite(this_config, atom_id, Element("X"));
+          energy_predictor_.GetDeFromAtomIdSite(this_config, atom_id, Element("X"));
       binding_energies.at(element).push_back(energy_change - potential_change);
     }
     this_config.SetAtomElementTypeAtAtom(atom_id, this_element);
@@ -431,7 +429,7 @@ std::map<Element, std::vector<double>> ExitTime::GetBindingEnergy() const {
 //   const auto potential_change = chemical_potential_.at(Element("X"));
 //
 //   const auto energy_change =
-//       energy_change_predictor_pair_site_.GetDeFromAtomIdSite(config_, config_.GetVacancyAtomId(), solvent_element_);
+//       energy_predictor_.GetDeFromAtomIdSite(config_, config_.GetVacancyAtomId(), solvent_element_);
 //
 //   return -energy_change - potential_change;
 // }
@@ -445,7 +443,7 @@ std::map<Element, std::vector<double>> ExitTime::GetBindingEnergy() const {
 //         chemical_potential_.at(Element("X")) - chemical_potential_.at(this_config.GetElementAtAtomId(atom_id));
 //
 //     const auto energy_change =
-//         energy_change_predictor_pair_site_.GetDeFromAtomIdSite(this_config, atom_id, Element("X"));
+//         energy_predictor_.GetDeFromAtomIdSite(this_config, atom_id, Element("X"));
 //
 //     binding_energies.push_back(energy_change - potential_change);
 //   }
@@ -457,7 +455,7 @@ std::map<Element, std::vector<double>> ExitTime::GetBindingEnergy() const {
 //
 //   const auto potential_change = chemical_potential_.at(Element("X"));
 //   const auto energy_change =
-//       energy_change_predictor_pair_site_.GetDeFromAtomIdSite(config_, vacancy_atom_id, solvent_element_);
+//       energy_predictor_.GetDeFromAtomIdSite(config_, vacancy_atom_id, solvent_element_);
 //   const auto energy_reference = -energy_change - potential_change;
 //   for (size_t atom_id = 0; atom_id < config_.GetNumAtoms(); ++atom_id) {
 //     if (atom_id == vacancy_atom_id) {
@@ -465,7 +463,7 @@ std::map<Element, std::vector<double>> ExitTime::GetBindingEnergy() const {
 //       continue;
 //     }
 //     profile_energies.push_back(
-//         energy_reference + energy_change_predictor_pair_site_.GetDeFromAtomIdPair(config_, {atom_id, vacancy_atom_id}));
+//         energy_reference + energy_predictor_.GetDeFromAtomIdPair(config_, {atom_id, vacancy_atom_id}));
 //   }
 //   return profile_energies;
 // }
@@ -497,7 +495,7 @@ std::vector<double> ExitTime::GetProfileEnergy() const {
           continue;
         }
         this_config.SetAtomElementTypeAtAtom(vacancy_atom_id, element);
-        const double energy_change = energy_change_predictor_pair_site_.GetDeFromAtomIdSite(this_config, atom_id, Element("X"));
+        const double energy_change = energy_predictor_.GetDeFromAtomIdSite(this_config, atom_id, Element("X"));
         try_list.push_back(energy_change + chemical_potential_.at(element) - chemical_potential_.at(Element("X")));
       }
       formation_energies.push_back(*std::max_element(try_list.begin(), try_list.end()));
@@ -505,7 +503,7 @@ std::vector<double> ExitTime::GetProfileEnergy() const {
       continue;
     }
     const Element this_element = this_config.GetElementAtAtomId(atom_id);
-    const double energy_change = energy_change_predictor_pair_site_.GetDeFromAtomIdSite(this_config, atom_id, Element("X"));
+    const double energy_change = energy_predictor_.GetDeFromAtomIdSite(this_config, atom_id, Element("X"));
     formation_energies.push_back(energy_change + chemical_potential_.at(this_element) - chemical_potential_.at(Element("X")));
   }
   return formation_energies;

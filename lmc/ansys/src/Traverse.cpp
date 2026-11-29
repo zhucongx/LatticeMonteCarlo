@@ -44,9 +44,15 @@ Traverse::Traverse(unsigned long long int initial_steps,
       log_map_{},
       log_type_(std::move(log_type)),
       config_type_(std::move(config_type)),
-      energy_predictor_(predictor_filename, element_set_),
-      vacancy_migration_predictor_(predictor_filename, GetConfig(config_type_, initial_steps_), element_set_),
-      energy_change_predictor_pair_site_(predictor_filename, GetConfig(config_type_, initial_steps_), element_set_) {
+      vacancy_migration_predictor_(predictor_filename, GetConfig(config_type_, initial_steps_)) {
+  // The analysis puts each element of element_set on sites of the frames, so the model has to know all of them.
+  const auto &energy_predictor = vacancy_migration_predictor_.GetEnergyPredictor();
+  for (const auto &element : element_set_) {
+    if (energy_predictor.GetCodeTable()[hash_value(element) & 0xFF] == 0xFF) {
+      throw std::runtime_error("The element " + element.GetString() + " of element_set is not among the species of " +
+                               predictor_filename);
+    }
+  }
   std::string log_file_name;
   if (log_type_ == "kinetic_mc") {
     log_file_name = "kmc_log.txt";
@@ -117,12 +123,13 @@ Traverse::~Traverse() = default;
 void Traverse::RunAnsys() const {
   std::ofstream  frame_ofs("ansys_frame_log.txt", std::ofstream::out);
   std::ofstream  cluster_ofs("ansys_cluster_log.txt", std::ofstream::out);
-  const auto chemical_potential = energy_predictor_.GetChemicalPotential(solvent_element_);
+  const auto &energy_predictor = vacancy_migration_predictor_.GetEnergyPredictor();
+  const auto chemical_potential = energy_predictor.GetChemicalPotential(solvent_element_);
   // nlohmann::json ansys_info_array = nlohmann::json::array();
   frame_ofs << GetHeaderFrameString() << std::flush;
   cluster_ofs << GetHeaderClusterString() << std::flush;
   size_t num_failed = 0;
-#pragma omp parallel for default(none) schedule(static, 1) shared(chemical_potential, std::cout, std::cerr, frame_ofs, cluster_ofs) reduction(+: num_failed)
+#pragma omp parallel for default(none) schedule(static, 1) shared(energy_predictor, chemical_potential, std::cout, std::cerr, frame_ofs, cluster_ofs) reduction(+: num_failed)
   for (unsigned long long i = initial_steps_; i <= final_steps_; i += increment_steps_) {
 #pragma omp critical
     {
@@ -159,7 +166,7 @@ void Traverse::RunAnsys() const {
                     element_set_,
                     smallest_cluster_criteria_,
                     solvent_bond_criteria_,
-                    energy_predictor_,
+                    energy_predictor,
                     chemical_potential)
           .GetClustersInfo(frame_info, auxiliary_lists, global_list);
 
@@ -169,9 +176,8 @@ void Traverse::RunAnsys() const {
                element_set_,
                escape_temperature_,
                current_temperature,
-               energy_predictor_,
+               energy_predictor,
                vacancy_migration_predictor_,
-               energy_change_predictor_pair_site_,
                chemical_potential)
           .GetExitTimeInfo(frame_info, auxiliary_lists, global_list);
 
