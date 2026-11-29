@@ -53,7 +53,7 @@ void KineticMcSecondOmpi::EvaluateSecondJumps(const size_t k_lattice_id, const s
     for (size_t ii = 0; ii < kEventListSize; ++ii) {
       const auto l_lattice_id = l_lattice_id_list[ii];
       JumpEvent event_i_l({i_lattice_id, l_lattice_id},
-                          vacancy_migration_predictor_lru_.GetBarrierAndDiffFromLatticeIdPair(
+                          vacancy_migration_predictor_.GetBarrierAndDiffFromLatticeIdPair(
                               config_, {i_lattice_id, l_lattice_id}),
                           beta_);
       if (l_lattice_id == k_lattice_id) {

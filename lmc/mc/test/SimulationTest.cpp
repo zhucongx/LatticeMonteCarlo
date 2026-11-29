@@ -1,11 +1,10 @@
 #include "CanonicalMcOmp.h"
 #include "CanonicalMcSerial.h"
-#include "EnergyPredictor.h"
 #include "KineticMcFirstSerial.h"
 #include "KineticMcSecondSerial.h"
 #include "LatticeEnergyPredictor.h"
 #include "SimulatedAnnealing.h"
-#include "VacancyMigrationPredictorQuartic.h"
+#include "VacancyMigrationPredictor.h"
 #include "cfg/test/TemporaryPath.hpp"
 #include "pred/test/SyntheticClusterModel.hpp"
 #include "pred/test/SyntheticModel.hpp"
@@ -76,6 +75,16 @@ double TotalEnergy(const std::string &model_filename, const cfg::Config &config)
   return pred::LatticeEnergyPredictor(model_filename, config).GetEnergy(config);
 }
 
+// An FCC lattice of the given number of unit cells in a box with the given edges, with the vacancy on one site. The
+// sites are numbered by position, as in a simulation.
+cfg::Config MakeFccInBox(const Factor_t &factors, const Matrix_d &basis) {
+  const auto fcc = cfg::GenerateFCC(factors, Element("Al"));
+  cfg::Config config(basis, fcc.GetLatticeVector(), fcc.GetAtomVector(), fcc.GetMapShiftList(), true);
+  config.ReassignLatticeVector();
+  config.SetAtomElementTypeAtLattice(0, Element("X"));
+  return config;
+}
+
 std::vector<std::vector<std::string>> ReadLog(const std::filesystem::path &filename) {
   std::ifstream ifs(filename);
   std::vector<std::vector<std::string>> rows;
@@ -131,9 +140,7 @@ class Simulation : public ::testing::Test {
     temporary_directory_ = std::make_unique<test::TemporaryDirectory>();
     directory_ = temporary_directory_->GetPath();
     config_ = pred::MakeTestAlloy();
-    model_filename_ =
-        pred::WriteModel(directory_ / "model.json", pred::MakeSyntheticModel(config_, pred::TestElementSet()));
-    cluster_model_filename_ = pred::WriteModel(directory_ / "cluster_model.json", pred::test2::MakeRandomModel(71));
+    model_filename_ = pred::WriteModel(directory_ / "model.json", pred::test2::MakeRandomModel(71));
     omp_set_num_threads(2);
   }
 
@@ -160,7 +167,7 @@ class Simulation : public ::testing::Test {
   // 2000 trial swaps at 600 K with every step logged and an averaging window of 50 steps.
   static void RunCanonicalMc(const std::string &name, const unsigned long long int seed) {
     const WorkingDirectory working_directory(directory_ / name);
-    CanonicalMcSerial(config_, 1, 1000, 2000, 50, 0, 0, 600, pred::TestElementSet(), cluster_model_filename_, seed)
+    CanonicalMcSerial(config_, 1, 1000, 2000, 50, 0, 0, 600, pred::TestElementSet(), model_filename_, seed)
         .Simulate();
   }
 
@@ -168,7 +175,6 @@ class Simulation : public ::testing::Test {
   static inline std::filesystem::path directory_{};
   static inline cfg::Config config_{};
   static inline std::string model_filename_{};
-  static inline std::string cluster_model_filename_{};
 };
 
 TEST_F(Simulation, KineticMcIsReproducibleForAGivenSeed) {
@@ -187,10 +193,9 @@ TEST_F(Simulation, KineticMcEnergyColumnFollowsTheTotalEnergy) {
   const auto rows = ReadLog(directory_ / "kmc_energy" / "kmc_log.txt");
   ASSERT_FALSE(rows.empty());
   ASSERT_EQ(rows.back().at(0), "300");
-  const pred::EnergyPredictor total_energy_predictor(model_filename_, pred::TestElementSet());
   const auto final_config = cfg::Config::ReadConfig((directory_ / "kmc_energy" / "end.cfg.gz").string());
   EXPECT_NEAR(std::stod(rows.back().at(3)),
-              total_energy_predictor.GetEnergy(final_config) - total_energy_predictor.GetEnergy(config_), 1e-8);
+              TotalEnergy(model_filename_, final_config) - TotalEnergy(model_filename_, config_), 1e-8);
   // time and energy of every row are finite numbers
   for (const auto &row: rows) {
     ASSERT_TRUE(std::isfinite(std::stod(row.at(1)))) << "step " << row.at(0);
@@ -213,10 +218,9 @@ TEST_F(Simulation, KineticMcSecondSerialEnergyColumnFollowsTheTotalEnergy) {
   const auto rows = ReadLog(directory_ / "kmc_second_energy" / "kmc_log.txt");
   ASSERT_FALSE(rows.empty());
   ASSERT_EQ(rows.back().at(0), "300");
-  const pred::EnergyPredictor total_energy_predictor(model_filename_, pred::TestElementSet());
   const auto final_config = cfg::Config::ReadConfig((directory_ / "kmc_second_energy" / "end.cfg.gz").string());
   EXPECT_NEAR(std::stod(rows.back().at(3)),
-              total_energy_predictor.GetEnergy(final_config) - total_energy_predictor.GetEnergy(config_), 1e-8);
+              TotalEnergy(model_filename_, final_config) - TotalEnergy(model_filename_, config_), 1e-8);
   // The time never decreases, and time and energy of every row are finite numbers.
   double previous_time = 0.0;
   for (const auto &row: rows) {
@@ -240,7 +244,7 @@ TEST_F(Simulation, KineticMcSecondSerialStepAgreesWithTheSumOverItsPaths) {
   const size_t num_neighbors = constants::kNumFirstNearestNeighbors;
   SecondOrderStepper kinetic_mc(config_, 1, 100, 100, 0, 0, 0, 0, temperature, pred::TestElementSet(), model_filename_,
                                 "", false, false, 61);
-  const pred::VacancyMigrationPredictorQuartic predictor(model_filename_, config_, pred::TestElementSet());
+  const pred::VacancyMigrationPredictor predictor(model_filename_, config_);
   const auto get_rate = [&](const cfg::Config &config, const size_t from, const size_t to) {
     return std::exp(-predictor.GetBarrierAndDiffFromLatticeIdPair(config, {from, to}).first * beta);
   };
@@ -340,8 +344,8 @@ TEST_F(Simulation, CanonicalMcLogsEnergyAndItsPlainAverage) {
         << "step " << step;
   }
   const auto final_config = cfg::Config::ReadConfig((directory_ / "cmc_energy" / "end.cfg.gz").string());
-  const double final_energy = TotalEnergy(cluster_model_filename_, final_config);
-  EXPECT_NEAR(std::stod(rows.back().at(2)), final_energy - TotalEnergy(cluster_model_filename_, config_), 1e-8);
+  const double final_energy = TotalEnergy(model_filename_, final_config);
+  EXPECT_NEAR(std::stod(rows.back().at(2)), final_energy - TotalEnergy(model_filename_, config_), 1e-8);
   EXPECT_NEAR(std::stod(rows.back().at(4)), final_energy, 1e-8);
 }
 
@@ -363,7 +367,7 @@ TEST_F(Simulation, CanonicalMcOmpEnergyColumnFollowsTheTotalEnergy) {
       }
     }
     config.WriteConfig("start.cfg.gz");
-    CanonicalMcOmp(config, 1, 100000, 3000, 50, 0, 0, 600, pred::TestElementSet(), cluster_model_filename_, 3)
+    CanonicalMcOmp(config, 1, 100000, 3000, 50, 0, 0, 600, pred::TestElementSet(), model_filename_, 3)
         .Simulate();
   }
   omp_set_num_threads(2);
@@ -374,8 +378,8 @@ TEST_F(Simulation, CanonicalMcOmpEnergyColumnFollowsTheTotalEnergy) {
   const auto last_row =
       std::find_if(rows.begin(), rows.end(), [](const auto &row) { return row.at(0) == "3000"; });
   ASSERT_NE(last_row, rows.end());
-  const double start_energy = TotalEnergy(cluster_model_filename_, start_config);
-  const double final_energy = TotalEnergy(cluster_model_filename_, final_config);
+  const double start_energy = TotalEnergy(model_filename_, start_config);
+  const double final_energy = TotalEnergy(model_filename_, final_config);
   EXPECT_LT(final_energy, start_energy - 1.0);
   EXPECT_NEAR(std::stod(last_row->at(2)), final_energy - start_energy, 1e-8);
   EXPECT_NEAR(std::stod(last_row->at(4)), final_energy, 1e-8);
@@ -387,11 +391,11 @@ TEST_F(Simulation, CanonicalMcOmpEnergyColumnFollowsTheTotalEnergy) {
 TEST_F(Simulation, SimulatedAnnealingEnergyIsMeasuredFromTheDiluteSolution) {
   const WorkingDirectory working_directory(directory_ / "sa_energy");
   const std::map<Element, size_t> solute_atom_count{{Element("Mg"), 12}, {Element("Zn"), 8}};
-  SimulatedAnnealing({5, 5, 5}, Element("Al"), solute_atom_count, 100, 100000, 3000, 900, cluster_model_filename_,
+  SimulatedAnnealing({5, 5, 5}, Element("Al"), solute_atom_count, 100, 100000, 3000, 900, model_filename_,
                      7)
       .Simulate();
   const auto solvent_config = cfg::GenerateFCC({5, 5, 5}, Element("Al"));
-  const pred::LatticeEnergyPredictor predictor(cluster_model_filename_, solvent_config);
+  const pred::LatticeEnergyPredictor predictor(model_filename_, solvent_config);
   const auto chemical_potential = predictor.GetChemicalPotential(Element("Al"));
   const double offset = predictor.GetEnergy(solvent_config) + 12 * chemical_potential.at(Element("Mg")) +
       8 * chemical_potential.at(Element("Zn"));
@@ -405,18 +409,17 @@ TEST_F(Simulation, SimulatedAnnealingEnergyIsMeasuredFromTheDiluteSolution) {
   }
   EXPECT_LT(lowest_energy, std::stod(rows.front().at(2)));
   const auto lowest_config = cfg::Config::ReadConfig((directory_ / "sa_energy" / "lowest_energy.cfg.gz").string());
-  EXPECT_NEAR(TotalEnergy(cluster_model_filename_, lowest_config) - offset, lowest_energy, 1e-8);
+  EXPECT_NEAR(TotalEnergy(model_filename_, lowest_config) - offset, lowest_energy, 1e-8);
 }
 
-// On a model whose energy changes are so large that many jumps have a negative barrier in one direction, KMC has to
-// take the barriers as they are and to tell how many of the jumps it took had a negative one.
-TEST_F(Simulation, KineticMcCountsTheNegativeBarriers) {
+// On a model whose energy changes are so large that many jumps fall outside the double well, the barrier of such a
+// jump is max(dE, 0), and KMC tells how many of the jumps it took had no barrier of their own.
+TEST_F(Simulation, KineticMcCountsTheJumpsWithoutOwnBarrier) {
   const auto model_filename =
-      pred::WriteModel(directory_ / "model_with_large_energy_changes.json",
-                       pred::MakeSyntheticModelWithScaledEnergies(config_, pred::TestElementSet(), 300));
+      pred::WriteModel(directory_ / "model_with_large_energy_changes.json", pred::test2::MakeRandomModel(71, 40.0));
   std::string warnings;
   {
-    const WorkingDirectory working_directory(directory_ / "kmc_negative_barriers");
+    const WorkingDirectory working_directory(directory_ / "kmc_without_own_barrier");
     const CapturedErrorOutput captured;
     // 1000 steps, each of them logged, at a temperature at which the vacancy climbs about as often as it descends.
     KineticMcFirstSerial(config_, 1, 100, 1000, 0, 0, 0, 0, 20000, pred::TestElementSet(), model_filename, "", false,
@@ -424,56 +427,62 @@ TEST_F(Simulation, KineticMcCountsTheNegativeBarriers) {
         .Simulate();
     warnings = captured.GetString();
   }
-  const auto rows = ReadLog(directory_ / "kmc_negative_barriers" / "kmc_log.txt");
+  const auto rows = ReadLog(directory_ / "kmc_without_own_barrier" / "kmc_log.txt");
   ASSERT_EQ(rows.size(), 1001u);    // steps 0 to 1000
   // columns: steps, time, temperature, energy, Ea, dE, ...
-  size_t num_negative_forward = 0;
-  size_t num_negative_backward = 0;
+  size_t num_without_own_barrier = 0;
+  size_t num_uphill = 0;
+  size_t num_with_own_barrier = 0;
   std::string first_step;
   for (const auto &row: rows) {
     const double barrier = std::stod(row.at(4));
+    const double energy_change = std::stod(row.at(5));
     ASSERT_TRUE(std::isfinite(std::stod(row.at(1)))) << "step " << row.at(0);
-    if (barrier < 0.0) {
-      ++num_negative_forward;
-    } else if (barrier < std::stod(row.at(5))) {
-      ++num_negative_backward;
-    } else {
+    // The log keeps 16 digits, so the barrier read back is max(dE, 0) to within rounding.
+    ASSERT_GE(barrier, std::max(energy_change, 0.0) - 1e-12) << "step " << row.at(0);
+    if (barrier > std::max(energy_change, 0.0) + 1e-12) {
+      ++num_with_own_barrier;
       continue;
+    }
+    ++num_without_own_barrier;
+    if (energy_change > 0.0) {
+      ++num_uphill;
     }
     if (first_step.empty()) {
       first_step = row.at(0);
     }
   }
-  EXPECT_GE(num_negative_forward, 5u);
-  EXPECT_GE(num_negative_backward, 5u);
+  // Jumps of both kinds, and among those without a barrier of their own both downhill and uphill ones.
+  EXPECT_GE(num_with_own_barrier, 5u);
+  EXPECT_GE(num_without_own_barrier - num_uphill, 5u);
+  EXPECT_GE(num_uphill, 5u);
   // The first one is reported when it happens, because a long run is stopped from outside and never gets to the
   // summary at its end.
   ASSERT_FALSE(first_step.empty());
   const std::string first_warning = "Warning: step " + first_step + ": so far 1 of " +
-      std::to_string(std::stoull(first_step) + 1) + " jumps had a negative barrier";
+      std::to_string(std::stoull(first_step) + 1) + " jumps had no barrier of their own";
   EXPECT_EQ(warnings.rfind(first_warning, 0), 0u) << warnings;
-  const std::string summary = "Warning: in this run " + std::to_string(num_negative_forward + num_negative_backward) +
-      " of 1001 jumps had a negative barrier (" + std::to_string(num_negative_forward) + " forward, " +
-      std::to_string(num_negative_backward) + " only backward)";
+  const std::string summary = "Warning: in this run " + std::to_string(num_without_own_barrier) +
+      " of 1001 jumps had no barrier of their own (barrier max(dE, 0))";
   EXPECT_NE(warnings.find(summary), std::string::npos) << warnings;
 }
 
-TEST_F(Simulation, KineticMcWritesNoWarningWhileEveryBarrierIsPositive) {
+TEST_F(Simulation, KineticMcWritesNoWarningWhileEveryJumpHasItsOwnBarrier) {
   std::string warnings;
   {
     const CapturedErrorOutput captured;
-    RunKineticMc("kmc_positive_barriers", 51);
+    RunKineticMc("kmc_own_barriers", 51);
     warnings = captured.GetString();
   }
   EXPECT_EQ(warnings, "");
-  for (const auto &row: ReadLog(directory_ / "kmc_positive_barriers" / "kmc_log.txt")) {
+  for (const auto &row: ReadLog(directory_ / "kmc_own_barriers" / "kmc_log.txt")) {
     const double barrier = std::stod(row.at(4));
     const double energy_change = std::stod(row.at(5));
     ASSERT_GT(barrier, std::max(energy_change, 0.0)) << "step " << row.at(0);
   }
 }
 
-// KMC follows one vacancy and its barrier model has no terms for a second one.
+// The event list of KMC follows one vacancy.
 TEST_F(Simulation, KineticMcNeedsExactlyOneVacancy) {
   const WorkingDirectory working_directory(directory_ / "kmc_vacancies");
   auto no_vacancy = config_;
@@ -496,10 +505,112 @@ TEST_F(Simulation, ElementsOutsideElementSetAreRejected) {
   auto with_copper = config_;
   with_copper.SetAtomElementTypeAtLattice(100, Element("Cu"));
   EXPECT_THROW(
-      CanonicalMcSerial(with_copper, 1, 1000, 2000, 50, 0, 0, 600, pred::TestElementSet(), cluster_model_filename_, 1),
+      CanonicalMcSerial(with_copper, 1, 1000, 2000, 50, 0, 0, 600, pred::TestElementSet(), model_filename_, 1),
       std::runtime_error);
   EXPECT_THROW(KineticMcFirstSerial(with_copper, 10, 100, 300, 0, 0, 0, 0, 600, pred::TestElementSet(),
                                     model_filename_, "", false, false, 1),
                std::runtime_error);
+}
+
+// The models that read their clusters from the file need the complete FCC lattice of a cube along x, y and z that is
+// more than twice as long as the clusters reach; the clusters of the test model reach 3 half lattice constants, so
+// the box needs at least 4 cells along an edge. Both kinds of simulation reject any other box when they start.
+TEST_F(Simulation, BoxesTheModelsCannotUseAreRejected) {
+  const WorkingDirectory working_directory(directory_ / "boxes");
+  const auto start_kinetic_mc = [&](const cfg::Config &config) {
+    KineticMcFirstSerial(config, 10, 100, 300, 0, 0, 0, 0, 600, pred::TestElementSet(), model_filename_, "", false,
+                         false, 1);
+  };
+  const auto start_canonical_mc = [&](const cfg::Config &config) {
+    CanonicalMcSerial(config, 1, 1000, 2000, 50, 0, 0, 600, pred::TestElementSet(), model_filename_, 1);
+  };
+  const auto cube = [](const double edge) { return Matrix_d{{{edge, 0, 0}, {0, edge, 0}, {0, 0, edge}}}; };
+  // Cubes of 4 and 5 cells, whatever the lattice constant, and a cube whose edges are rounded.
+  for (const size_t cells : {size_t{4}, size_t{5}}) {
+    const auto config = MakeFccInBox({cells, cells, cells}, cube(static_cast<double>(cells) * 4.05));
+    EXPECT_NO_THROW(start_kinetic_mc(config)) << cells << " cells";
+    EXPECT_NO_THROW(start_canonical_mc(config)) << cells << " cells";
+  }
+  EXPECT_NO_THROW(start_kinetic_mc(MakeFccInBox({4, 4, 4}, cube(16.0))));
+  EXPECT_NO_THROW(start_kinetic_mc(
+      MakeFccInBox({4, 4, 4}, {{{16.2, 1e-6, 0}, {0, 16.2 + 1e-6, 0}, {0, 0, 16.2 - 1e-6}}})));
+
+  std::vector<std::pair<cfg::Config, std::string>> rejected;
+  // Too small for the clusters.
+  rejected.emplace_back(MakeFccInBox({3, 3, 3}, cube(3 * 4.05)), "cube of 3 cells");
+  // Unequal edges, also with as many sites as a cube.
+  for (const Factor_t &factors : {Factor_t{4, 4, 5}, Factor_t{4, 5, 6}, Factor_t{4, 6, 9}, Factor_t{9, 6, 4}}) {
+    const auto config = cfg::GenerateFCC(factors, Element("Al"));
+    auto with_vacancy = MakeFccInBox(factors, config.GetBasis());
+    rejected.emplace_back(with_vacancy, std::to_string(factors[0]) + " x " + std::to_string(factors[1]) + " x " +
+                                            std::to_string(factors[2]) + " cells");
+  }
+  // A cube that is not along x, y and z: an edge slightly too long, a tilted edge, a turned cube, permuted edges.
+  const double edge = 4 * 4.05;
+  rejected.emplace_back(MakeFccInBox({4, 4, 4}, {{{edge, 0, 0}, {0, edge, 0}, {0, 0, 1.001 * edge}}}), "long edge");
+  rejected.emplace_back(MakeFccInBox({4, 4, 4}, {{{edge, 0, 0}, {0.001 * edge, edge, 0}, {0, 0, edge}}}),
+                        "tilted edge");
+  rejected.emplace_back(
+      MakeFccInBox({4, 4, 4}, {{{0.8 * edge, 0.6 * edge, 0}, {-0.6 * edge, 0.8 * edge, 0}, {0, 0, edge}}}),
+      "turned cube");
+  rejected.emplace_back(MakeFccInBox({4, 4, 4}, {{{0, edge, 0}, {0, 0, edge}, {edge, 0, 0}}}), "permuted edges");
+  // A lattice with a missing site.
+  {
+    const auto config = MakeFccInBox({4, 4, 4}, cube(edge));
+    auto lattice_vector = config.GetLatticeVector();
+    auto atom_vector = config.GetAtomVector();
+    auto map_shift_list = config.GetMapShiftList();
+    lattice_vector.pop_back();
+    atom_vector.pop_back();
+    map_shift_list.pop_back();
+    rejected.emplace_back(cfg::Config(config.GetBasis(), lattice_vector, atom_vector, map_shift_list, true),
+                          "missing site");
+  }
+  // The error has to come from the lattice of the models, not from somewhere else on the way.
+  const auto error_of = [](const auto &start, const cfg::Config &config) -> std::string {
+    try {
+      start(config);
+    } catch (const std::runtime_error &error) {
+      return error.what();
+    }
+    return "";
+  };
+  for (const auto &[config, name] : rejected) {
+    for (const auto &error : {error_of(start_kinetic_mc, config), error_of(start_canonical_mc, config)}) {
+      EXPECT_TRUE(error.find("LatticeFrame needs") != std::string::npos ||
+                  error.find("cells along an edge, but the clusters") != std::string::npos)
+          << name << ": " << error;
+    }
+  }
+}
+
+// The species of the file decide which elements the models know. An element may be in element_set and still be
+// unknown to the model; the barrier needs a constant for every element of the configuration besides.
+TEST_F(Simulation, ElementsThatTheModelDoesNotKnowAreRejected) {
+  const WorkingDirectory working_directory(directory_ / "unknown_element");
+  const std::set<Element> element_set{Element("Al"), Element("Mg"), Element("Sn"), Element("Zn")};
+  auto with_tin = config_;
+  with_tin.SetAtomElementTypeAtLattice(100, Element("Sn"));
+  EXPECT_THROW(CanonicalMcSerial(with_tin, 1, 1000, 2000, 50, 0, 0, 600, element_set, model_filename_, 1),
+               std::runtime_error);
+  EXPECT_THROW(
+      KineticMcFirstSerial(with_tin, 10, 100, 300, 0, 0, 0, 0, 600, element_set, model_filename_, "", false, false, 1),
+      std::runtime_error);
+  EXPECT_THROW(SimulatedAnnealing({5, 5, 5}, Element("Al"), {{Element("Sn"), 4}}, 100, 100000, 10, 900,
+                                  model_filename_, 1),
+               std::runtime_error);
+
+  // Without a barrier for jumps of Zn, KMC cannot run on an alloy with Zn; canonical MC only needs the energy.
+  auto model = pred::test2::MakeRandomModel(71);
+  model["barrier"]["constant"].erase("Zn");
+  for (auto &orbit : model["barrier"]["orbits"]) {
+    orbit["weights"].erase("Zn");
+  }
+  const auto no_zinc_jumps = pred::WriteModel(directory_ / "model_without_zinc_jumps.json", model);
+  EXPECT_THROW(KineticMcFirstSerial(config_, 10, 100, 300, 0, 0, 0, 0, 600, pred::TestElementSet(), no_zinc_jumps, "",
+                                    false, false, 1),
+               std::runtime_error);
+  EXPECT_NO_THROW(
+      CanonicalMcSerial(config_, 1, 1000, 2000, 50, 0, 0, 600, pred::TestElementSet(), no_zinc_jumps, 1));
 }
 }    // namespace mc

@@ -1,7 +1,5 @@
 #include "KineticMcAbstract.h"
 
-#include "EnergyPredictor.h"
-
 #include <algorithm>
 #include <sstream>
 
@@ -47,7 +45,7 @@ KineticMcFirstAbstract::KineticMcFirstAbstract(cfg::Config config,
                  element_set,
                  "kmc_log.txt",
                  seed),
-      vacancy_migration_predictor_lru_(json_coefficients_filename, config_, element_set, 100000),
+      vacancy_migration_predictor_(json_coefficients_filename, config_, 100000),
       time_temperature_interpolator_(time_temperature_filename),
       is_time_temperature_interpolator_(!time_temperature_filename.empty()),
       vacancy_lattice_id_(config_.GetVacancyLatticeId()),
@@ -55,7 +53,7 @@ KineticMcFirstAbstract::KineticMcFirstAbstract(cfg::Config config,
       is_solute_disp_(is_solute_disp),
       solvent_element_(config_.GetSolventElement()),
       total_solute_mass_(config_.GetTotalSoluteMass()) {
-  absolute_energy_ = pred::EnergyPredictor(json_coefficients_filename, element_set).GetEnergy(config_);
+  absolute_energy_ = vacancy_migration_predictor_.GetEnergyPredictor().GetEnergy(config_);
 }
 
 KineticMcFirstAbstract::~KineticMcFirstAbstract() = default;
@@ -149,7 +147,7 @@ void KineticMcFirstAbstract::OneStepSimulation() {
   double one_step_time = CalculateTime();
   // Debug(one_step_time);
   event_k_i_ = event_k_i_list_[SelectEvent()];
-  CountNegativeBarrier();
+  CountJumpWithoutOwnBarrier();
 
   IsEscaped();
   Dump();
@@ -190,38 +188,36 @@ void KineticMcFirstAbstract::Simulate() {
   }
   // TODO(perf): For scaling across many cores, prefer running multiple independent trajectories
   // over intra-trajectory OMP/MPI when lock contention dominates.
-  if (num_negative_forward_barriers_ + num_negative_backward_barriers_ > 0) {
-    std::cerr << "Warning: in this run " << DescribeNegativeBarriers() << std::endl;
+  if (num_without_own_barrier_ > 0) {
+    std::cerr << "Warning: in this run " << DescribeJumpsWithoutOwnBarrier() << std::endl;
   }
 }
 
-void KineticMcFirstAbstract::CountNegativeBarrier() {
+void KineticMcFirstAbstract::CountJumpWithoutOwnBarrier() {
   // Every rank holds the same selected event. Rank 0 keeps the count, as it writes the log.
   if (world_rank_ != 0) {
     return;
   }
   ++num_selected_jumps_;
-  const double forward_barrier = event_k_i_.GetForwardBarrier();
-  const double backward_barrier = event_k_i_.GetBackwardBarrier();
-  if (forward_barrier < 0.0) {
-    ++num_negative_forward_barriers_;
-  } else if (backward_barrier < 0.0) {
-    ++num_negative_backward_barriers_;
-  } else {
+  // The barrier is never below max(dE, 0); it is equal to it only for a jump outside the double well.
+  const double energy_change = event_k_i_.GetEnergyChange();
+  if (event_k_i_.GetForwardBarrier() > std::max(energy_change, 0.0)) {
     return;
   }
-  lowest_barrier_ = std::min({lowest_barrier_, forward_barrier, backward_barrier});
-  if (num_negative_forward_barriers_ + num_negative_backward_barriers_ == next_warning_of_negative_barriers_) {
-    std::cerr << "Warning: step " << steps_ << ": so far " << DescribeNegativeBarriers() << std::endl;
-    next_warning_of_negative_barriers_ *= 10;
+  ++num_without_own_barrier_;
+  largest_energy_change_without_own_barrier_ =
+      std::max(largest_energy_change_without_own_barrier_, std::abs(energy_change));
+  if (num_without_own_barrier_ == next_warning_without_own_barrier_) {
+    std::cerr << "Warning: step " << steps_ << ": so far " << DescribeJumpsWithoutOwnBarrier() << std::endl;
+    next_warning_without_own_barrier_ *= 10;
   }
 }
 
-std::string KineticMcFirstAbstract::DescribeNegativeBarriers() const {
+std::string KineticMcFirstAbstract::DescribeJumpsWithoutOwnBarrier() const {
   std::ostringstream description;
-  description << num_negative_forward_barriers_ + num_negative_backward_barriers_ << " of " << num_selected_jumps_
-              << " jumps had a negative barrier (" << num_negative_forward_barriers_ << " forward, "
-              << num_negative_backward_barriers_ << " only backward), the lowest one " << lowest_barrier_ << " eV";
+  description << num_without_own_barrier_ << " of " << num_selected_jumps_
+              << " jumps had no barrier of their own (barrier max(dE, 0)), the largest |dE| of them "
+              << largest_energy_change_without_own_barrier_ << " eV";
   return description.str();
 }
 

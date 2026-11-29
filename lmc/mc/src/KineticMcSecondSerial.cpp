@@ -60,7 +60,7 @@ void KineticMcSecondSerial::BuildEventList() {
     config_.LatticeJump({k_lattice_id, i_lattice_id});
     for (const auto l_lattice_id: config_.GetFirstNeighborsAdjacencyList()[i_lattice_id]) {
       JumpEvent event_i_l({i_lattice_id, l_lattice_id},
-                          vacancy_migration_predictor_lru_.GetBarrierAndDiffFromLatticeIdPair(
+                          vacancy_migration_predictor_.GetBarrierAndDiffFromLatticeIdPair(
                               config_, {i_lattice_id, l_lattice_id}),
                           beta_);
       if (l_lattice_id == k_lattice_id) {

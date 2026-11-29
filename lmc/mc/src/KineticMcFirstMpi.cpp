@@ -50,7 +50,7 @@ void KineticMcFirstMpi::BuildEventList() {
 
   event_k_i_ = JumpEvent(
       {vacancy_lattice_id_, neighbor_vacancy_id},
-      vacancy_migration_predictor_lru_.GetBarrierAndDiffFromLatticeIdPair(
+      vacancy_migration_predictor_.GetBarrierAndDiffFromLatticeIdPair(
           config_, {vacancy_lattice_id_, neighbor_vacancy_id}),
       beta_);
   const double this_rate = event_k_i_.GetForwardRate();

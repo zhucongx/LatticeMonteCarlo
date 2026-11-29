@@ -60,7 +60,7 @@ void KineticMcFirstSerial::BuildEventList() {
     const auto neighbor_lattice_id = neighbor_lattice_id_vector[i];
     JumpEvent lattice_jump_event(
         {vacancy_lattice_id_, neighbor_lattice_id},
-        vacancy_migration_predictor_lru_.GetBarrierAndDiffFromLatticeIdPair(
+        vacancy_migration_predictor_.GetBarrierAndDiffFromLatticeIdPair(
             config_, {vacancy_lattice_id_, neighbor_lattice_id}),
         beta_);
     total_rate_k_ += lattice_jump_event.GetForwardRate();

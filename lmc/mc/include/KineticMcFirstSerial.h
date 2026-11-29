@@ -2,7 +2,6 @@
 #define LMC_LMC_MC_INCLUDE_KINETICMCFIRSTSERIAL_H_
 #include <random>
 #include <omp.h>
-#include "VacancyMigrationPredictorQuarticLru.h"
 #include "JumpEvent.h"
 #include "KineticMcAbstract.h"
 namespace mc {
