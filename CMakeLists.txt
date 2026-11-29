@@ -255,7 +255,7 @@ if (LMC_BUILD_TESTS)
     file(GLOB PROJECT_TEST_SRC ${PROJECT_SOURCE_DIR}/${PROJECT_NAME}/*/test/*.cpp)
     add_executable(${PROJECT_TEST} ${PROJECT_NAME}/test_main.cpp ${PROJECT_TEST_SRC})
     set_target_properties(${PROJECT_TEST} PROPERTIES OUTPUT_NAME "${PROJECT_TEST}.exe")
-    # Lets the tests of one module include a helper of another one, e.g. "pred/test/SyntheticModel.hpp".
+    # Lets the tests of one module include a helper of another one, e.g. "pred/test/SyntheticClusterModel.hpp".
     target_include_directories(${PROJECT_TEST} PRIVATE ${PROJECT_SOURCE_DIR}/${PROJECT_NAME})
     target_link_libraries(${PROJECT_TEST} PRIVATE ${PROJECT_CORE})
     target_link_libraries_system(${PROJECT_TEST} PRIVATE GTest::gtest)

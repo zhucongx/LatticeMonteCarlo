@@ -2,7 +2,6 @@
 #include "Traverse.h"
 #include "cfg/test/TemporaryPath.hpp"
 #include "pred/test/SyntheticClusterModel.hpp"
-#include "pred/test/SyntheticModel.hpp"
 
 #include <algorithm>
 #include <cmath>

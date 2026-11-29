@@ -49,7 +49,7 @@ class VacancyMigrationPredictor {
   // jumping element and the elements on all sites that the two numbers depend on, so a cached value is exact.
   VacancyMigrationPredictor(const std::string &predictor_filename, const cfg::Config &reference_config,
                             size_t cache_size = 0);
-  // The same two calls as the predictors before it, so that it can take their place in the simulations.
+  // The barrier and the energy change of a jump, with the pair given by lattice ids or by atom ids.
   [[nodiscard]] std::pair<double, double> GetBarrierAndDiffFromAtomIdPair(
       const cfg::Config &config, const std::pair<size_t, size_t> &atom_id_jump_pair) const;
   [[nodiscard]] std::pair<double, double> GetBarrierAndDiffFromLatticeIdPair(

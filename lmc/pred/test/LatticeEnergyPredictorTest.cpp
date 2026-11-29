@@ -1,10 +1,6 @@
 #include "LatticeEnergyPredictor.h"
 
-#include "EnergyChangePredictorPairSite.h"
-#include "EnergyPredictor.h"
-#include "VacancyMigrationPredictorQuartic.h"
 #include "cfg/test/TemporaryPath.hpp"
-#include "pred/test/SyntheticModel.hpp"
 #include "pred/test/SyntheticClusterModel.hpp"
 
 #include <cmath>
@@ -237,45 +233,6 @@ TEST_F(LatticeEnergyPredictorTest, EnergyPerAtomOfThePureSolventDoesNotDependOnT
   const double reference = energy_per_atom(4);
   EXPECT_NEAR(energy_per_atom(5), reference, 1e-12);
   EXPECT_NEAR(energy_per_atom(6), reference, 1e-12);
-}
-
-// The energy of the synthetic model of the earlier predictors, written as a file with its clusters listed, gives the numbers of
-// those predictors.
-TEST_F(LatticeEnergyPredictorTest, ReproducesTheEnergiesOfTheLegacyPredictors) {
-  const auto legacy_model = MakeSyntheticModel(config_, TestElementSet());
-  const auto legacy_filename = WriteModel(directory_ / "legacy.json", legacy_model);
-  nlohmann::json converted;
-  converted["energy"] = test2::ConvertLegacyEnergy(legacy_model);
-  const auto converted_filename = WriteModel(directory_ / "legacy_converted.json", converted);
-
-  const EnergyPredictor legacy_energy(legacy_filename, TestElementSet());
-  const EnergyChangePredictorPairSite legacy_change(legacy_filename, config_, TestElementSet());
-  const VacancyMigrationPredictorQuartic legacy_barrier(legacy_filename, config_, TestElementSet());
-  const LatticeEnergyPredictor predictor(converted_filename, config_);
-  EXPECT_EQ(predictor.GetReach(), 2);
-
-  auto config = config_;
-  std::mt19937_64 generator(9);
-  std::uniform_int_distribution<size_t> pick(0, config.GetNumAtoms() - 1);
-  for (size_t step = 0; step < 80; ++step) {
-    ASSERT_NEAR(predictor.GetEnergy(config), legacy_energy.GetEnergy(config), 1e-9) << "step " << step;
-    const size_t first = pick(generator);
-    const size_t second = step % 2 == 0 ? config.GetFirstNeighborsAdjacencyList()[first][generator() % 12]
-                                        : pick(generator);
-    ASSERT_NEAR(predictor.GetDeFromLatticeIdPair(config, {first, second}),
-                legacy_change.GetDeFromLatticeIdPair(config, {first, second}), 1e-9) << "step " << step;
-    const size_t vacancy = config.GetVacancyLatticeId();
-    for (const size_t neighbor : config.GetFirstNeighborsAdjacencyList()[vacancy]) {
-      ASSERT_NEAR(predictor.GetDeFromLatticeIdPair(config, {vacancy, neighbor}),
-                  legacy_barrier.GetBarrierAndDiffFromLatticeIdPair(config, {vacancy, neighbor}).second, 1e-9)
-          << "step " << step;
-    }
-    // Move the vacancy and swap two other sites.
-    config.LatticeJump({vacancy, config.GetFirstNeighborsAdjacencyList()[vacancy][generator() % 12]});
-    if (first != second && first != config.GetVacancyLatticeId() && second != config.GetVacancyLatticeId()) {
-      config.LatticeJump({first, second});
-    }
-  }
 }
 
 TEST_F(LatticeEnergyPredictorTest, BoxesTooSmallForTheClustersAreRejected) {

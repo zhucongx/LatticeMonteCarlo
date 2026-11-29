@@ -11,7 +11,7 @@
 namespace pred {
 // A cache of the least recently used entries whose keys are byte strings of one length, set when it is made.
 //
-// Unlike LruCache with a hash value as key, an entry is found only if all bytes of its key agree, so two different
+// Unlike a cache with a hash value as key, an entry is found only if all bytes of its key agree, so two different
 // keys never share a value. Keys, values and links are kept in arrays that are allocated once: looking up or adding
 // an entry allocates nothing.
 //

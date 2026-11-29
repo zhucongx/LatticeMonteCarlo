@@ -7,7 +7,6 @@
 #include "VacancyMigrationPredictor.h"
 #include "cfg/test/TemporaryPath.hpp"
 #include "pred/test/SyntheticClusterModel.hpp"
-#include "pred/test/SyntheticModel.hpp"
 
 #include <algorithm>
 #include <array>

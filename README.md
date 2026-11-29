@@ -162,6 +162,6 @@ A run reads a parameter file and the files it names. `script/` has a sample para
 | `script/` | Sample parameter files, and `restart.py`, which prepares the restart of a KMC run |
 | `cmake/` | CMake modules |
 | `experimental/` | Programs that try out methods which are not part of `lmc.exe`; a submodule that points to a private repository |
-| `legacy/` | Old code that is not built |
+| `legacy/` | Old code that is not built, among it the energy and barrier predictors of version 1 and their tests, which read the coefficient files of that version; `legacy/pred/` and `legacy/cfg/` keep the paths they had in `lmc/` |
 
 The two submodules are not needed to build or run the program, and a clone leaves their folders empty. Where `experimental/` is checked out, its programs are built together with `lmc.exe`.

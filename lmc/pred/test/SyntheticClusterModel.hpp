@@ -1,19 +1,50 @@
 #ifndef LMC_LMC_PRED_TEST_SYNTHETICCLUSTERMODEL_HPP_
 #define LMC_LMC_PRED_TEST_SYNTHETICCLUSTERMODEL_HPP_
-// Coefficient files that list their clusters, for the tests: a random model, and the energy of the synthetic model
-// of SyntheticModel.hpp rewritten in this layout.
+// Helpers shared by the tests that need a configuration and a coefficient file: a test alloy, and random coefficient
+// files that list their clusters.
 #include "Config.h"
-#include "ElementCluster.hpp"
-#include "EnergyUtility.h"
 #include "LatticeFrame.h"
 
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <nlohmann/json.hpp>
 #include <random>
 #include <set>
 #include <string>
 #include <vector>
+
+namespace pred {
+// The elements of the test alloy besides the vacancy.
+inline const std::set<Element> &TestElementSet() {
+  static const std::set<Element> element_set{Element("Al"), Element("Mg"), Element("Zn")};
+  return element_set;
+}
+
+// 256 sites of Al of which about 30 % are replaced by Mg and Zn, with one vacancy at site 0.
+inline cfg::Config MakeTestAlloy() {
+  auto config = cfg::GenerateFCC({4, 4, 4}, Element("Al"));
+  std::mt19937_64 generator(1);
+  std::uniform_real_distribution<double> uniform(0.0, 1.0);
+  for (size_t lattice_id = 1; lattice_id < config.GetNumAtoms(); ++lattice_id) {
+    const double draw = uniform(generator);
+    if (draw < 0.15) {
+      config.SetAtomElementTypeAtLattice(lattice_id, Element("Mg"));
+    } else if (draw < 0.30) {
+      config.SetAtomElementTypeAtLattice(lattice_id, Element("Zn"));
+    }
+  }
+  config.SetAtomElementTypeAtLattice(0, Element("X"));
+  return config;
+}
+
+inline std::string WriteModel(const std::filesystem::path &filename, const nlohmann::json &model) {
+  std::ofstream ofs(filename);
+  ofs << model.dump();
+  return filename.string();
+}
+}    // namespace pred
 
 namespace pred::test2 {
 using Sites = std::vector<Offset>;
@@ -200,58 +231,6 @@ inline nlohmann::json MakeRandomBarrierBlock(const unsigned seed, const std::str
 
 inline nlohmann::json MakeRandomModel(const unsigned seed, const double energy_scale = 1.0) {
   return {{"energy", MakeRandomEnergyBlock(seed, energy_scale)}, {"barrier", MakeRandomBarrierBlock(seed + 1)}};
-}
-
-// The block "energy" that gives the energy of EnergyPredictor for the coefficients "Base"."theta" of the synthetic
-// model of SyntheticModel.hpp with the elements Al, Mg and Zn.
-//
-// That model counts sites, pairs of the first three shells and the triplets 1-1-1, 1-1-2, 1-1-3 and 1-2-3 (the
-// shells of their three sides) by the elements on them in any order, and divides the counts by fixed numbers, those
-// of a box of 256 sites. The energy of one cluster is therefore theta / that number. It has no terms for clusters
-// with two or more vacancies, which have the weight 0 here.
-inline nlohmann::json ConvertLegacyEnergy(const nlohmann::json &legacy_model) {
-  // Clusters per 256 sites, by label, as in EnergyChangePredictorPairSite.
-  const std::vector<double> counter{256, 1536, 768, 3072, 2048, 3072, 6144, 6144};
-  std::set<Element> element_set{Element("Al"), Element("Mg"), Element("Zn"), Element("X")};
-  const auto hashmap = InitializeClusterHashMap(element_set);
-  const std::map<cfg::ElementCluster, int> ordered(hashmap.begin(), hashmap.end());
-  std::map<cfg::ElementCluster, size_t> index_of;
-  for (const auto &entry : ordered) {
-    index_of.emplace(entry.first, index_of.size());
-  }
-  const auto theta = legacy_model.at("Base").at("theta").get<std::vector<double>>();
-  const size_t s = Species().size();
-  const auto weight = [&](const int label, const std::vector<Element> &elements) {
-    const auto it = index_of.find(cfg::ElementCluster(label, elements));
-    return it == index_of.end() ? 0.0 : theta.at(it->second) / counter[static_cast<size_t>(label)];
-  };
-  const auto table = [&](const int label, const size_t size) {
-    std::vector<double> weights(Power(s, size));
-    for (size_t code = 0; code < weights.size(); ++code) {
-      std::vector<Element> elements;
-      for (size_t i = 0; i < size; ++i) {
-        elements.emplace_back(Species()[(code / Power(s, size - 1 - i)) % s]);
-      }
-      weights[code] = weight(label, elements);
-    }
-    return weights;
-  };
-  nlohmann::json energy;
-  energy["species"] = Species();
-  energy["site"] = table(0, 1);
-  const std::vector<std::pair<int, Sites>> clusters{
-      {1, {{0, 0, 0}, {1, 1, 0}}},
-      {2, {{0, 0, 0}, {2, 0, 0}}},
-      {3, {{0, 0, 0}, {2, 1, 1}}},
-      {4, {{0, 0, 0}, {1, 1, 0}, {1, 0, 1}}},
-      {5, {{0, 0, 0}, {1, 1, 0}, {2, 0, 0}}},
-      {6, {{0, 0, 0}, {1, 1, 0}, {2, 1, 1}}},
-      {7, {{0, 0, 0}, {1, 1, 0}, {0, 0, 2}}}};
-  energy["orbits"] = nlohmann::json::array();
-  for (const auto &[label, sites] : clusters) {
-    energy["orbits"].push_back({{"sites", SitesToJson(sites)}, {"weights", table(label, sites.size())}});
-  }
-  return energy;
 }
 }    // namespace pred::test2
 #endif    //LMC_LMC_PRED_TEST_SYNTHETICCLUSTERMODEL_HPP_
