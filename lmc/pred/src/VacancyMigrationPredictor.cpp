@@ -68,6 +68,7 @@ double GetBarrierFromIntrinsic(const double e0, const double de) {
 struct VacancyMigrationPredictor::Model {
   LatticeEnergyPredictor energy_predictor;
   Link link{Link::kSquare};
+  double softplus_scale{};
   std::vector<double> constant{};
   std::vector<uint8_t> can_jump{};
   std::vector<Orbit> orbits{};
@@ -90,8 +91,15 @@ VacancyMigrationPredictor::Model VacancyMigrationPredictor::ReadModel(const std:
       model.link = Link::kSquare;
     } else if (link == "identity") {
       model.link = Link::kIdentity;
+    } else if (link == "softplus") {
+      model.link = Link::kSoftplus;
+      model.softplus_scale = barrier.at("scale").get<double>();
+      if (!(model.softplus_scale > 0.0) || !std::isfinite(model.softplus_scale)) {
+        throw std::runtime_error(what + ": the \"scale\" of the link \"softplus\" has to be above zero");
+      }
     } else {
-      throw std::runtime_error(what + ": unknown \"link\" \"" + link + "\"; it is \"square\" or \"identity\"");
+      throw std::runtime_error(what + ": unknown \"link\" \"" + link +
+                               "\"; it is \"square\", \"identity\" or \"softplus\"");
     }
 
     // code_in_barrier[energy code] is the position of that element in the species of the barrier.
@@ -223,6 +231,7 @@ VacancyMigrationPredictor::VacancyMigrationPredictor(const std::string &predicto
 VacancyMigrationPredictor::VacancyMigrationPredictor(Model &&model, const size_t cache_size)
     : energy_predictor_(std::move(model.energy_predictor)),
       link_(model.link),
+      softplus_scale_(model.softplus_scale),
       constant_(std::move(model.constant)),
       can_jump_(std::move(model.can_jump)),
       orbits_(std::move(model.orbits)),
@@ -273,7 +282,16 @@ double VacancyMigrationPredictor::E0FromCodes(const uint8_t *codes) const {
       }
     }
   }
-  return link_ == Link::kSquare ? eta * eta : eta;
+  switch (link_) {
+    case Link::kSquare: return eta * eta;
+    case Link::kSoftplus: {
+      // scale * ln(1 + exp(x)) written so that exp() cannot overflow.
+      const double x = eta / softplus_scale_;
+      return softplus_scale_ * (std::max(x, 0.0) + std::log1p(std::exp(-std::abs(x))));
+    }
+    case Link::kIdentity: break;
+  }
+  return eta;
 }
 
 std::pair<double, double> VacancyMigrationPredictor::BarrierAndDiffFromCodes(const uint8_t *codes) const {

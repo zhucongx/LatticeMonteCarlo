@@ -3,6 +3,7 @@
 #include "cfg/test/TemporaryPath.hpp"
 #include "pred/test/SyntheticClusterModel.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <gtest/gtest.h>
 #include <memory>
@@ -96,6 +97,10 @@ class VacancyMigrationPredictorTest : public ::testing::Test {
         eta += weights.at(code);
       }
     }
+    if (barrier.at("link") == "softplus") {
+      const double scale = barrier.at("scale").get<double>();
+      return scale * std::log(1.0 + std::exp(eta / scale));
+    }
     return barrier.at("link") == "square" ? eta * eta : eta;
   }
 
@@ -148,7 +153,7 @@ TEST_F(VacancyMigrationPredictorTest, BothOrdersOfThePairGiveTheSameNumbers) {
 }
 
 TEST_F(VacancyMigrationPredictorTest, E0AgreesWithABruteForceSumOverTheClusters) {
-  for (const std::string &link : std::vector<std::string>{"square", "identity"}) {
+  for (const std::string &link : std::vector<std::string>{"square", "identity", "softplus"}) {
     auto model = model_;
     model["barrier"] = test2::MakeRandomBarrierBlock(43, link);
     const auto filename = WriteModel(directory_ / ("brute_force_" + link + ".json"), model);
@@ -162,6 +167,42 @@ TEST_F(VacancyMigrationPredictorTest, E0AgreesWithABruteForceSumOverTheClusters)
                     1e-12) << link << ", step " << step;
       }
       config.LatticeJump({vacancy, config.GetFirstNeighborsAdjacencyList()[vacancy][(5 * step) % 12]});
+    }
+  }
+}
+
+TEST_F(VacancyMigrationPredictorTest, TheSoftplusLinkStaysPositiveAndBecomesEtaForLargeEta) {
+  // The same tables with a constant moved by `shift`: eta of the identity link, e0 of the softplus link.
+  const double scale = 0.1;
+  const size_t vacancy = config_.GetVacancyLatticeId();
+  const size_t neighbor = config_.GetFirstNeighborsAdjacencyList()[vacancy][0];
+  double previous = -1.0;
+  for (const double shift : {-100.0, -5.0, -0.7, -0.5, 0.0, 0.5, 5.0, 100.0}) {
+    auto model = model_;
+    model["barrier"] = test2::MakeRandomBarrierBlock(43, "softplus");
+    for (auto &constant : model["barrier"]["constant"]) {
+      constant = constant.get<double>() + shift;
+    }
+    const auto name = "softplus_" + std::to_string(static_cast<int>(10 * shift));
+    const VacancyMigrationPredictor softplus(WriteModel(directory_ / (name + ".json"), model), config_);
+    model["barrier"]["link"] = "identity";
+    const VacancyMigrationPredictor identity(WriteModel(directory_ / (name + "_identity.json"), model), config_);
+    const double eta = identity.GetE0(config_, {vacancy, neighbor});
+    const double e0 = softplus.GetE0(config_, {vacancy, neighbor});
+    ASSERT_TRUE(std::isfinite(e0)) << shift;
+    EXPECT_GE(e0, 0.0) << shift;
+    EXPECT_GE(e0, eta) << shift;
+    EXPECT_GT(e0, previous) << shift;
+    previous = e0;
+    if (eta > 5.0) {
+      EXPECT_NEAR(e0, eta, 1e-12) << shift;
+    } else if (eta > -5.0) {
+      EXPECT_GT(e0, 0.0) << shift;
+      EXPECT_NEAR(e0, scale * std::log(1.0 + std::exp(eta / scale)), 1e-12) << shift;
+    } else {
+      // exp(eta / scale) underflows: no barrier of its own, the barrier is max(de, 0).
+      const auto [barrier, de] = softplus.GetBarrierAndDiffFromLatticeIdPair(config_, {vacancy, neighbor});
+      EXPECT_EQ(barrier, std::max(de, 0.0)) << shift;
     }
   }
 }
@@ -365,6 +406,17 @@ TEST_F(VacancyMigrationPredictorTest, MalformedBarrierBlocksAreRejected) {
     auto model = model_;
     model["barrier"].erase("link");
     expect_rejected(model, "no_link");
+  }
+  {
+    auto model = model_;
+    model["barrier"]["link"] = "softplus";
+    expect_rejected(model, "softplus_without_scale");
+    for (const double scale : {0.0, -0.1}) {
+      model["barrier"]["scale"] = scale;
+      expect_rejected(model, "softplus_scale_not_above_zero");
+    }
+    model["barrier"]["scale"] = "0.1";
+    expect_rejected(model, "softplus_scale_not_a_number");
   }
   {
     auto model = model_;

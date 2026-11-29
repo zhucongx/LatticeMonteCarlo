@@ -26,7 +26,9 @@ namespace pred {
 // the blocks "energy" and "barrier". The energy change is that of the LatticeEnergyPredictor of the block "energy". The intrinsic barrier
 // comes from the block "barrier":
 //
-//   "link":     "square"                          e0 = eta^2; "identity": e0 = eta
+//   "link":     "square"                          e0 = eta^2; "identity": e0 = eta;
+//                                                 "softplus": e0 = scale * ln(1 + exp(eta / scale))
+//   "scale":    0.1                               only with the link "softplus", in eV, above zero
 //   "species":  [...]                             optional, the elements of the surroundings; default: those of "energy"
 //   "constant": {"Al": c_Al, "Mg": c_Mg, ...}     for every element that can jump
 //   "orbits":   [{"sites": [[2,0,0], [1,0,1]],    one cluster of every kind in the frame of the jump: the vacancy at
@@ -65,7 +67,7 @@ class VacancyMigrationPredictor {
   [[nodiscard]] size_t GetNumWithoutOwnBarrier() const { return num_without_own_barrier_.load(); }
 
  private:
-  enum class Link { kSquare, kIdentity };
+  enum class Link { kSquare, kIdentity, kSoftplus };
   struct Orbit {
     size_t size{};
     std::vector<std::vector<double>> weights{};    // by code of the jumping element; empty for one that cannot jump
@@ -86,6 +88,7 @@ class VacancyMigrationPredictor {
 
   const LatticeEnergyPredictor energy_predictor_;
   const Link link_{Link::kSquare};
+  const double softplus_scale_{};                    // of the link "softplus", in eV
   const std::vector<double> constant_{};             // by code of the jumping element
   const std::vector<uint8_t> can_jump_{};
   const std::vector<Orbit> orbits_{};

@@ -213,6 +213,9 @@ inline nlohmann::json MakeRandomBarrierBlock(const unsigned seed, const std::str
   const std::vector<std::string> jumping{"Al", "Mg", "Zn"};
   nlohmann::json barrier;
   barrier["link"] = link;
+  if (link == "softplus") {
+    barrier["scale"] = 0.1;
+  }
   for (const auto &element : jumping) {
     // e0 of about 0.6 eV
     barrier["constant"][element] = link == "square" ? 0.78 + 0.05 * uniform(generator) : 0.6 + 0.05 * uniform(generator);
