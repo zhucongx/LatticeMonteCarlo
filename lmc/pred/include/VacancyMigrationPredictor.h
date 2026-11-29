@@ -22,8 +22,8 @@ namespace pred {
 // the barriers of a jump and of the jump back differ by de.
 [[nodiscard]] double GetBarrierFromIntrinsic(double e0, double de);
 
-// The barrier and the energy change of the jump of an atom into a neighbouring vacancy, from a coefficient file of
-// "format": 2. The energy change is that of the LatticeEnergyPredictor of the block "energy". The intrinsic barrier
+// The barrier and the energy change of the jump of an atom into a neighbouring vacancy, from a coefficient file with
+// the blocks "energy" and "barrier". The energy change is that of the LatticeEnergyPredictor of the block "energy". The intrinsic barrier
 // comes from the block "barrier":
 //
 //   "link":     "square"                          e0 = eta^2; "identity": e0 = eta

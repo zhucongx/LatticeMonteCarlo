@@ -1,7 +1,6 @@
 #ifndef LMC_LMC_PRED_INCLUDE_CLUSTERUTILITY_H_
 #define LMC_LMC_PRED_INCLUDE_CLUSTERUTILITY_H_
-// Reading the blocks of a coefficient file of "format": 2, shared by LatticeEnergyPredictor and
-// VacancyMigrationPredictor. Every function throws std::runtime_error with the name of the file for a malformed one.
+// Reading the blocks of a coefficient file, shared by LatticeEnergyPredictor and VacancyMigrationPredictor. Every function throws std::runtime_error with the name of the file for a malformed one.
 #include "LatticeFrame.h"
 
 #include <array>
@@ -28,7 +27,7 @@ auto ReadChecked(const std::string &filename, F &&read) {
 }
 
 [[nodiscard]] nlohmann::json ReadJsonFile(const std::string &filename);
-// The block of a file of "format": 2.
+// A block of the file, "energy" or "barrier".
 [[nodiscard]] const nlohmann::json &RequireBlock(const nlohmann::json &file, const std::string &block,
                                                  const std::string &filename);
 [[nodiscard]] const nlohmann::json &RequireArray(const nlohmann::json &object, const std::string &key,

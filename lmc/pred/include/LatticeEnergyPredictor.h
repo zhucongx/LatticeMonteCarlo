@@ -11,8 +11,8 @@
 #include <vector>
 
 namespace pred {
-// The energy of a configuration and of its changes. The clusters are listed in the coefficient file ("format": 2,
-// block "energy") instead of being fixed in the code:
+// The energy of a configuration and of its changes. The clusters are listed in the coefficient file (block
+// "energy") instead of being fixed in the code:
 //
 //   "species": ["Al", "Mg", "X", "Zn"]            the elements; the position in the list is the code of an element
 //   "site":    [e_Al, e_Mg, e_X, e_Zn]            energy of a site that holds each of them

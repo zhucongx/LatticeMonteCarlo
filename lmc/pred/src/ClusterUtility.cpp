@@ -15,11 +15,7 @@ nlohmann::json ReadJsonFile(const std::string &filename) {
 }
 
 const nlohmann::json &RequireBlock(const nlohmann::json &file, const std::string &block, const std::string &filename) {
-  if (!file.is_object() || !file.contains("format") || !file.at("format").is_number_integer() ||
-      file.at("format").get<int>() != 2) {
-    throw std::runtime_error(filename + ": not a coefficient file of \"format\": 2");
-  }
-  if (!file.contains(block) || !file.at(block).is_object()) {
+  if (!file.is_object() || !file.contains(block) || !file.at(block).is_object()) {
     throw std::runtime_error(filename + ": no block \"" + block + "\"");
   }
   return file.at(block);

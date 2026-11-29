@@ -2,7 +2,7 @@
 
 #include "cfg/test/TemporaryPath.hpp"
 #include "pred/test/SyntheticModel.hpp"
-#include "pred/test/SyntheticModelFormat2.hpp"
+#include "pred/test/SyntheticClusterModel.hpp"
 
 #include <cmath>
 #include <gtest/gtest.h>
@@ -56,7 +56,7 @@ class VacancyMigrationPredictorTest : public ::testing::Test {
     directory_ = temporary_directory_->GetPath();
     config_ = MakeTestAlloy();
     model_ = test2::MakeRandomModel(41);
-    model_filename_ = WriteModel(directory_ / "format2.json", model_);
+    model_filename_ = WriteModel(directory_ / "model.json", model_);
   }
 
   static void TearDownTestSuite() {

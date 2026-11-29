@@ -1,7 +1,7 @@
-#ifndef LMC_LMC_PRED_TEST_SYNTHETICMODELFORMAT2_HPP_
-#define LMC_LMC_PRED_TEST_SYNTHETICMODELFORMAT2_HPP_
-// Coefficient files of "format": 2 for the tests: a random model, and the energy of the synthetic model of
-// SyntheticModel.hpp rewritten in this format.
+#ifndef LMC_LMC_PRED_TEST_SYNTHETICCLUSTERMODEL_HPP_
+#define LMC_LMC_PRED_TEST_SYNTHETICCLUSTERMODEL_HPP_
+// Coefficient files that list their clusters, for the tests: a random model, and the energy of the synthetic model
+// of SyntheticModel.hpp rewritten in this layout.
 #include "Config.h"
 #include "ElementCluster.hpp"
 #include "EnergyUtility.h"
@@ -199,8 +199,7 @@ inline nlohmann::json MakeRandomBarrierBlock(const unsigned seed, const std::str
 }
 
 inline nlohmann::json MakeRandomModel(const unsigned seed, const double energy_scale = 1.0) {
-  return {{"format", 2}, {"energy", MakeRandomEnergyBlock(seed, energy_scale)},
-          {"barrier", MakeRandomBarrierBlock(seed + 1)}};
+  return {{"energy", MakeRandomEnergyBlock(seed, energy_scale)}, {"barrier", MakeRandomBarrierBlock(seed + 1)}};
 }
 
 // The block "energy" that gives the energy of EnergyPredictor for the coefficients "Base"."theta" of the synthetic
@@ -255,4 +254,4 @@ inline nlohmann::json ConvertLegacyEnergy(const nlohmann::json &legacy_model) {
   return energy;
 }
 }    // namespace pred::test2
-#endif    //LMC_LMC_PRED_TEST_SYNTHETICMODELFORMAT2_HPP_
+#endif    //LMC_LMC_PRED_TEST_SYNTHETICCLUSTERMODEL_HPP_

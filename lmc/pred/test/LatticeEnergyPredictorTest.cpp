@@ -5,7 +5,7 @@
 #include "VacancyMigrationPredictorQuartic.h"
 #include "cfg/test/TemporaryPath.hpp"
 #include "pred/test/SyntheticModel.hpp"
-#include "pred/test/SyntheticModelFormat2.hpp"
+#include "pred/test/SyntheticClusterModel.hpp"
 
 #include <cmath>
 #include <gtest/gtest.h>
@@ -21,7 +21,7 @@ class LatticeEnergyPredictorTest : public ::testing::Test {
     directory_ = temporary_directory_->GetPath();
     config_ = MakeTestAlloy();
     model_ = test2::MakeRandomModel(31);
-    model_filename_ = WriteModel(directory_ / "format2.json", model_);
+    model_filename_ = WriteModel(directory_ / "model.json", model_);
   }
 
   static void TearDownTestSuite() {
@@ -147,13 +147,14 @@ TEST_F(LatticeEnergyPredictorTest, EnergyPerAtomOfThePureSolventDoesNotDependOnT
   EXPECT_NEAR(energy_per_atom(6), reference, 1e-12);
 }
 
-// The energy of the synthetic model of the earlier predictors, written as a file of format 2, gives the numbers of
+// The energy of the synthetic model of the earlier predictors, written as a file with its clusters listed, gives the numbers of
 // those predictors.
 TEST_F(LatticeEnergyPredictorTest, ReproducesTheEnergiesOfTheLegacyPredictors) {
   const auto legacy_model = MakeSyntheticModel(config_, TestElementSet());
   const auto legacy_filename = WriteModel(directory_ / "legacy.json", legacy_model);
-  const nlohmann::json converted{{"format", 2}, {"energy", test2::ConvertLegacyEnergy(legacy_model)}};
-  const auto converted_filename = WriteModel(directory_ / "legacy_format2.json", converted);
+  nlohmann::json converted;
+  converted["energy"] = test2::ConvertLegacyEnergy(legacy_model);
+  const auto converted_filename = WriteModel(directory_ / "legacy_converted.json", converted);
 
   const EnergyPredictor legacy_energy(legacy_filename, TestElementSet());
   const EnergyChangePredictorPairSite legacy_change(legacy_filename, config_, TestElementSet());
@@ -209,16 +210,6 @@ TEST_F(LatticeEnergyPredictorTest, MalformedFilesAreRejected) {
     auto model = model_;
     model.erase("energy");
     expect_rejected(model, "no_energy");
-  }
-  {
-    auto model = model_;
-    model.erase("format");
-    expect_rejected(model, "no_format");
-  }
-  {
-    auto model = model_;
-    model["format"] = 1;
-    expect_rejected(model, "format_1");
   }
   {
     auto model = model_;
