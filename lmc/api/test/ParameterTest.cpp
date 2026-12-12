@@ -179,6 +179,22 @@ TEST(Parameter, WarnsAboutObsoleteAndRepeatedKeys) {
   EXPECT_DOUBLE_EQ(repeated.temperature_, 500.0);
 }
 
+// A restart edited by hand easily keeps the restart_time 0 of the sample file. The time of the run then starts again.
+TEST(Parameter, WarnsAboutAKineticMcRestartWithoutItsTime) {
+  const auto without_time = Read(kKineticMc + "restart_steps 2000\nrestart_energy -1.5\n");
+  ASSERT_EQ(without_time.warnings_.size(), 1u);
+  EXPECT_NE(without_time.warnings_[0].find("restart_time"), std::string::npos);
+
+  const auto zero_time = Read(kKineticMc + "restart_steps 2000\nrestart_energy -1.5\nrestart_time 0\n");
+  ASSERT_EQ(zero_time.warnings_.size(), 1u);
+
+  EXPECT_TRUE(Read(kKineticMc + "restart_steps 2000\nrestart_energy -1.5\nrestart_time 1e-8\n").warnings_.empty());
+  EXPECT_TRUE(Read(kKineticMc).warnings_.empty());
+  // A canonical run has no time.
+  const auto canonical = Replace(kKineticMc, "KineticMcFirstSerial", "CanonicalMcSerial");
+  EXPECT_TRUE(Read(canonical + "restart_steps 2000\nrestart_energy -1.5\n").warnings_.empty());
+}
+
 // Earlier versions could rescale the time of a KMC run. A file that switched this off still loads, a file that
 // switched it on asks for other times than the program writes now.
 TEST(Parameter, RateCorrectorOfEarlierVersionsCanOnlyBeOff) {

@@ -215,6 +215,14 @@ void Parameter::ReadParam(const std::string &param_filename) {
   }
   ifs.close();
   Validate(param_filename);
+  // A run that has made steps has a time above zero, so this is a restart whose time was left out or left at the
+  // 0 of the sample file. The time would start again and a time-temperature table would run again from its start.
+  if (method.rfind("KineticMc", 0) == 0 && restart_steps_ > 0 && !(restart_time_ > 0)) {
+    warnings_.push_back(param_filename + ": restart_steps is " + std::to_string(restart_steps_) +
+                        " but restart_time is " + std::to_string(restart_time_) +
+                        ": the time of this run starts again at this value. Set restart_time to the time column " +
+                        "of the log at step " + std::to_string(restart_steps_));
+  }
 }
 
 void Parameter::Validate(const std::string &param_filename) const {
