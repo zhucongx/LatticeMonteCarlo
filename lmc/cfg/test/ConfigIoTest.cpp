@@ -99,4 +99,72 @@ TEST(ConfigIo, MissingInputAndUnwritableOutputAreReported) {
   EXPECT_THROW(config.WriteConfig((directory / "no_such_directory" / "alloy.cfg.gz").string()), std::runtime_error);
   EXPECT_THROW(config.WriteMap((directory / "no_such_directory" / "map0.txt").string()), std::runtime_error);
 }
+
+namespace {
+void ExpectSameSitesAndNeighbors(const Config &expected, const Config &actual) {
+  ExpectSameAtoms(expected, actual);
+  for (size_t atom_id = 0; atom_id < expected.GetNumAtoms(); ++atom_id) {
+    ASSERT_EQ(expected.GetLatticeIdFromAtomId(atom_id), actual.GetLatticeIdFromAtomId(atom_id)) << "atom " << atom_id;
+  }
+  EXPECT_EQ(expected.GetFirstNeighborsAdjacencyList(), actual.GetFirstNeighborsAdjacencyList());
+  EXPECT_EQ(expected.GetSecondNeighborsAdjacencyList(), actual.GetSecondNeighborsAdjacencyList());
+  EXPECT_EQ(expected.GetThirdNeighborsAdjacencyList(), actual.GetThirdNeighborsAdjacencyList());
+}
+}    // namespace
+
+// The analysis reads the frames of a run without finding their neighbors and takes the lists of the first frame.
+TEST(ConfigIo, AFrameWithTheSitesOfTheReferenceTakesItsNeighbors) {
+  const test::TemporaryDirectory temporary_directory;
+  const auto &directory = temporary_directory.GetPath();
+  auto config = MakeAlloy();
+  const auto first = (directory / "first.cfg.gz").string();
+  config.WriteConfig(first);
+  auto reference = Config::ReadConfig(first);
+  reference.ReassignLatticeVector();
+
+  // Later in the run the atoms sit on other sites, so the sites come in another order in the file.
+  for (size_t lattice_id = 0; lattice_id + 1 < config.GetNumAtoms(); lattice_id += 3) {
+    config.LatticeJump({lattice_id, config.GetFirstNeighborsAdjacencyList()[lattice_id][lattice_id % 12]});
+  }
+  const auto later = (directory / "later.cfg.gz").string();
+  config.WriteConfig(later);
+
+  auto expected = Config::ReadConfig(later);
+  expected.ReassignLatticeVector();
+  auto actual = Config::ReadConfig(later, false);
+  EXPECT_TRUE(actual.GetFirstNeighborsAdjacencyList().empty());
+  actual.ReassignLatticeVector(reference);
+  ExpectSameSitesAndNeighbors(expected, actual);
+}
+
+TEST(ConfigIo, AFrameWithOtherSitesThanTheReferenceFindsItsOwnNeighbors) {
+  const test::TemporaryDirectory temporary_directory;
+  const auto &directory = temporary_directory.GetPath();
+  const auto first = (directory / "first.cfg.gz").string();
+  MakeAlloy().WriteConfig(first);
+  auto reference = Config::ReadConfig(first);
+  reference.ReassignLatticeVector();
+
+  // Another number of sites, and the same number of sites in another box.
+  for (const bool other_box: {false, true}) {
+    const auto config = GenerateFCC(other_box ? Factor_t{4, 4, 4} : Factor_t{5, 4, 4}, Element("Al"));
+    const auto other = (directory / "other.cfg").string();
+    config.WriteConfig(other);
+    if (other_box) {
+      std::stringstream text;
+      text << std::ifstream(other).rdbuf();
+      auto content = text.str();
+      const std::string key = "H0(1,1) = ";
+      const auto begin = content.find(key) + key.size();
+      content.replace(begin, content.find(' ', begin) - begin, "17");
+      std::ofstream(other) << content;
+    }
+    auto expected = Config::ReadConfig(other);
+    expected.ReassignLatticeVector();
+    auto actual = Config::ReadConfig(other, false);
+    actual.ReassignLatticeVector(reference);
+    ExpectSameSitesAndNeighbors(expected, actual);
+    EXPECT_EQ(actual.GetFirstNeighborsAdjacencyList().size(), actual.GetNumAtoms());
+  }
+}
 }    // namespace cfg

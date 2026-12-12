@@ -10,11 +10,18 @@
 #include <omp.h>
 
 namespace ansys {
-static cfg::Config GetConfig(const std::string &config_type, size_t i) {
+// The frames of a run have the same sites, so a frame can take the neighbor lists of a reference frame instead of
+// finding them again.
+static cfg::Config GetConfig(const std::string &config_type, size_t i, const cfg::Config *reference = nullptr) {
   cfg::Config config;
   if (config_type == "config") {
-    config = cfg::Config::ReadConfig(std::to_string(i) + ".cfg.gz");
-    config.ReassignLatticeVector();
+    if (reference != nullptr) {
+      config = cfg::Config::ReadConfig(std::to_string(i) + ".cfg.gz", false);
+      config.ReassignLatticeVector(*reference);
+    } else {
+      config = cfg::Config::ReadConfig(std::to_string(i) + ".cfg.gz");
+      config.ReassignLatticeVector();
+    }
   } else if (config_type == "map") {
     config = cfg::Config::ReadMap("lattice.txt", "element.txt", "map" + std::to_string(i) + ".txt");
   } else {
@@ -129,7 +136,8 @@ void Traverse::RunAnsys() const {
   frame_ofs << GetHeaderFrameString() << std::flush;
   cluster_ofs << GetHeaderClusterString() << std::flush;
   size_t num_failed = 0;
-#pragma omp parallel for default(none) schedule(static, 1) shared(energy_predictor, chemical_potential, std::cout, std::cerr, frame_ofs, cluster_ofs) reduction(+: num_failed)
+  const cfg::Config reference_config = GetConfig(config_type_, initial_steps_);
+#pragma omp parallel for default(none) schedule(static, 1) shared(energy_predictor, chemical_potential, reference_config, std::cout, std::cerr, frame_ofs, cluster_ofs) reduction(+: num_failed)
   for (unsigned long long i = initial_steps_; i <= final_steps_; i += increment_steps_) {
 #pragma omp critical
     {
@@ -139,7 +147,7 @@ void Traverse::RunAnsys() const {
                 << "%" << std::endl;
     }
     try {
-      cfg::Config config = GetConfig(config_type_, i);
+      cfg::Config config = GetConfig(config_type_, i, &reference_config);
 
       // basic information
       nlohmann::json frame_info = nlohmann::json::object();

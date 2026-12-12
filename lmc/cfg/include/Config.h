@@ -65,8 +65,11 @@ class Config {
   void SetAtomElementTypeAtAtom(size_t atom_id, Element element);
   void SetAtomElementTypeAtLattice(size_t lattice_id, Element element);
   void ReassignLatticeVector();
+  // The same for a configuration read without neighbors. If it has the sites of the reference, which was reassigned
+  // before, it takes the neighbor lists of the reference; otherwise it finds its own.
+  void ReassignLatticeVector(const Config &reference);
   // IO
-  static Config ReadConfig(const std::string &filename);
+  static Config ReadConfig(const std::string &filename, bool update_neighbor = true);
   void WriteConfig(const std::string &filename) const;
   void WriteExtendedConfig(const std::string &filename,
                            const std::map<std::string, std::vector<double>> &auxiliary_lists) const;
@@ -89,6 +92,7 @@ class Config {
   void WriteMap(const std::string &filename) const;
 
  private:
+  void ReassignLatticeVector(const Config *reference);
   // Private Getter
   [[nodiscard]] const std::vector<size_t> &GetLatticeToAtomVector() const;
   [[nodiscard]] const std::vector<size_t> &GetAtomToLatticeVector() const;

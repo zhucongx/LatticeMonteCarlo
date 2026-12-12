@@ -471,6 +471,14 @@ void Config::SetAtomElementTypeAtLattice(const size_t lattice_id, const Element 
 }
 
 void Config::ReassignLatticeVector() {
+  ReassignLatticeVector(nullptr);
+}
+
+void Config::ReassignLatticeVector(const Config &reference) {
+  ReassignLatticeVector(&reference);
+}
+
+void Config::ReassignLatticeVector(const Config *reference) {
   auto new_lattice_vector(lattice_vector_);
   std::sort(new_lattice_vector.begin(), new_lattice_vector.end(), [](const auto &lhs, const auto &rhs) -> bool {
     return lhs.GetRelativePosition() < rhs.GetRelativePosition();
@@ -500,6 +508,34 @@ void Config::ReassignLatticeVector() {
     }
     new_lattice_to_atom_vector[new_lattice_id] = atom_id;
     new_atom_to_lattice_vector[atom_id] = new_lattice_id;
+  }
+
+  if (reference != nullptr) {
+    // The neighbor lists follow from the basis and the sorted sites alone, so equal sites have equal lists. The
+    // numbers are compared exactly: frames of one run carry the same digits for a site.
+    bool same_sites = GetNumAtoms() == reference->GetNumAtoms() &&
+        reference->first_neighbors_adjacency_list_.size() == GetNumAtoms();
+    for (const auto row: All_Dimensions) {
+      for (const auto column: All_Dimensions) {
+        same_sites = same_sites && basis_[row][column] == reference->basis_[row][column];
+      }
+    }
+    for (size_t lattice_id = 0; same_sites && lattice_id < GetNumAtoms(); ++lattice_id) {
+      const auto &position = new_lattice_vector[lattice_id].GetRelativePosition();
+      const auto &reference_position = reference->lattice_vector_[lattice_id].GetRelativePosition();
+      same_sites = position[0] == reference_position[0] && position[1] == reference_position[1] &&
+          position[2] == reference_position[2];
+    }
+    if (same_sites) {
+      lattice_vector_ = std::move(new_lattice_vector);
+      lattice_to_atom_vector_ = std::move(new_lattice_to_atom_vector);
+      atom_to_lattice_vector_ = std::move(new_atom_to_lattice_vector);
+      first_neighbors_adjacency_list_ = reference->first_neighbors_adjacency_list_;
+      second_neighbors_adjacency_list_ = reference->second_neighbors_adjacency_list_;
+      third_neighbors_adjacency_list_ = reference->third_neighbors_adjacency_list_;
+      return;
+    }
+    UpdateNeighbors();
   }
 
   std::vector<std::vector<size_t>> new_first_neighbors_adjacency_list, new_second_neighbors_adjacency_list,
@@ -558,7 +594,7 @@ void Config::ReassignLatticeVector() {
   third_neighbors_adjacency_list_ = new_third_neighbors_adjacency_list;
 }
 
-Config Config::ReadConfig(const std::string &filename) {
+Config Config::ReadConfig(const std::string &filename, const bool update_neighbor) {
   std::ifstream ifs(filename, std::ios_base::in | std::ios_base::binary);
   if (!ifs) {
     throw std::runtime_error("Cannot open " + filename);
@@ -672,7 +708,7 @@ Config Config::ReadConfig(const std::string &filename) {
     fis.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
   }
 
-  return Config{basis, lattice_vector, atom_vector, map_shift_list, true};
+  return Config{basis, lattice_vector, atom_vector, map_shift_list, update_neighbor};
 }
 
 void Config::WriteConfig(const std::string &filename) const {
