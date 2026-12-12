@@ -1,6 +1,9 @@
 #include "ExitTime.h"
 
+#include <array>
+
 #include "Eigen/Dense"
+#include "Eigen/Sparse"
 
 namespace ansys {
 ExitTime::ExitTime(const cfg::Config &config,
@@ -168,46 +171,58 @@ double ExitTime::BuildMarkovChain(const std::unordered_set<size_t> &atom_id_set,
 
   const int transient_size = static_cast<int>(atom_id_set.size());
 
-  Eigen::MatrixXd transient_matrix = Eigen::MatrixXd::Zero(transient_size, transient_size);
-  Eigen::MatrixXd I = Eigen::MatrixXd::Identity(transient_size, transient_size);
   Eigen::VectorXd probability_vector = Eigen::VectorXd::Zero(transient_size);
   Eigen::VectorXd tau_vector = Eigen::VectorXd::Zero(transient_size);
 
   std::unordered_map<size_t, int> atom_index_map;
-  for (int index = 0; index < transient_size; ++index) {
-    auto atom_id = *std::next(atom_id_set.begin(), index);
-    atom_index_map.insert({atom_id,index});
+  atom_index_map.reserve(atom_id_set.size());
+  for (const auto &atom_id: atom_id_set) {
+    atom_index_map.insert({atom_id, static_cast<int>(atom_index_map.size())});
   }
 
+  // I - T, where T holds the probabilities of the jumps between two sites of the set. A row has at most 13 entries.
+  std::vector<Eigen::Triplet<double>> triplets;
+  triplets.reserve(atom_id_set.size() * (constants::kNumFirstNearestNeighbors + 1));
   for (const auto &atom_id: atom_id_set) {
-    int index = atom_index_map[atom_id];
+    const int index = atom_index_map.at(atom_id);
     probability_vector(index) = std::exp(-base_energy_list.at(atom_id) * beta);
 
-    std::vector<double> rates;
+    std::array<double, constants::kNumFirstNearestNeighbors> rates{};
     double total_rate = 0.0;
 
     for (size_t j = 0; j < constants::kNumFirstNearestNeighbors; ++j) {
-      double barrier = migration_barrier_lists.at(atom_id).at(j);
-      double rate = constants::kPrefactor * std::exp(-barrier * beta);
-      rates.push_back(rate);
-      total_rate += rate;
+      const double barrier = migration_barrier_lists.at(atom_id).at(j);
+      rates[j] = constants::kPrefactor * std::exp(-barrier * beta);
+      total_rate += rates[j];
     }
     tau_vector(index) = 1.0 / total_rate;
 
-    // Populate the Markov matrix
+    triplets.emplace_back(index, index, 1.0);
     for (size_t j = 0; j < constants::kNumFirstNearestNeighbors; ++j) {
-      size_t neighbor_atom_id = neighbor_atom_id_lists.at(atom_id).at(j);
-      auto it = atom_index_map.find(neighbor_atom_id);
+      const size_t neighbor_atom_id = neighbor_atom_id_lists.at(atom_id).at(j);
+      const auto it = atom_index_map.find(neighbor_atom_id);
       if (it == atom_index_map.end()) {
         // Jump to an absorbing state
         continue;
       }
-      auto neighbor_idx = it->second;
-      transient_matrix(index, neighbor_idx) = rates.at(j) / total_rate;
+      triplets.emplace_back(index, it->second, -rates[j] / total_rate);
     }
   }
   probability_vector /= probability_vector.sum();
-  const double escape_time = probability_vector.transpose() * (I - transient_matrix).inverse() * tau_vector;
+
+  // The escape time is p^T (I - T)^-1 tau. It needs the solution of one system of equations, not the inverse.
+  Eigen::SparseMatrix<double> matrix(transient_size, transient_size);
+  matrix.setFromTriplets(triplets.begin(), triplets.end());
+  Eigen::SparseLU<Eigen::SparseMatrix<double>> solver;
+  solver.compute(matrix);
+  if (solver.info() != Eigen::Success) {
+    return nan("");
+  }
+  const Eigen::VectorXd mean_time_vector = solver.solve(tau_vector);
+  if (solver.info() != Eigen::Success) {
+    return nan("");
+  }
+  const double escape_time = probability_vector.dot(mean_time_vector);
   return escape_time;
 }
 
