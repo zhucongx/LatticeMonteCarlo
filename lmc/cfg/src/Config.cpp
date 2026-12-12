@@ -6,6 +6,10 @@
 #include <boost/functional/hash.hpp>
 #include <boost/iostreams/filter/gzip.hpp>
 #include <boost/iostreams/filtering_stream.hpp>
+#include <charconv>
+#include <cmath>
+#include <concepts>
+#include <cstdio>
 #include <limits>
 #include <omp.h>
 #include <random>
@@ -723,6 +727,47 @@ void Config::WriteExtendedConfig(const std::string &filename,
   }
 }
 
+namespace {
+// Append a value to a line of an extended xyz file, written as a stream in fixed notation with 16 decimals writes it.
+void AppendValue(std::string &buffer, const double value) {
+  char text[400];
+  if (std::isfinite(value)) {
+    const auto result = std::to_chars(text, text + sizeof(text), value, std::chars_format::fixed, 16);
+    buffer.append(text, result.ptr);
+  } else {
+    buffer.append(text, static_cast<size_t>(std::snprintf(text, sizeof(text), "%.16f", value)));
+  }
+}
+template <typename T>
+  requires std::integral<T>
+void AppendValue(std::string &buffer, const T value) {
+  char text[24];
+  const auto result = std::to_chars(text, text + sizeof(text), value);
+  buffer.append(text, result.ptr);
+}
+void AppendValue(std::string &buffer, const std::string &value) {
+  buffer += value;
+}
+template <typename T, size_t N>
+void AppendValue(std::string &buffer, const std::array<T, N> &vector) {
+  for (size_t i = 0; i < N; ++i) {
+    if (i != 0) {
+      buffer += ' ';
+    }
+    AppendValue(buffer, vector[i]);
+  }
+}
+template <typename T>
+void AppendValue(std::string &buffer, const std::vector<T> &list) {
+  for (size_t i = 0; i < list.size(); ++i) {
+    if (i != 0) {
+      buffer += ' ';
+    }
+    AppendValue(buffer, list[i]);
+  }
+}
+} // namespace
+
 void Config::WriteExtendedXyz(const std::string &filename,
                               const std::map<std::string, VectorVariant> &auxiliary_lists,
                               const std::map<std::string, ValueVariant> &global_list) const {
@@ -788,44 +833,37 @@ void Config::WriteExtendedXyz(const std::string &filename,
   }
   fos << '\n';
 
+  // The lines of the atoms are put together in a buffer, because a stream needs most of the time of an analysis to
+  // format the numbers. The numbers are the ones the stream wrote: after the basis it is in fixed notation with 16
+  // decimals.
+  std::string buffer;
+  const size_t buffer_limit = 1 << 16;
+  buffer.reserve(buffer_limit + 4096);
   for (size_t it = 0; it < GetNumAtoms(); ++it) {
     const auto &cartesian_position = lattice_vector_[atom_to_lattice_vector_[it]].GetCartesianPosition();
     const auto &map_shift = map_shift_list_[it];
-    fos << atom_vector_[it].GetElementString() << ' ' << cartesian_position << ' ' << map_shift << ' ';
+    buffer += atom_vector_[it].GetElementString();
+    buffer += ' ';
+    AppendValue(buffer, cartesian_position);
+    buffer += ' ';
+    AppendValue(buffer, map_shift);
+    buffer += ' ';
 
     for (const auto &[key, auxiliary_list]: auxiliary_lists) {
-      std::any ret;
       std::visit(
-          [&ret, it](const auto &vec) {
-            ret = vec.at(it);
+          [&buffer, it](const auto &vec) {
+            AppendValue(buffer, vec.at(it));
+            buffer += ' ';
           },
           auxiliary_list);
-      if (ret.type() == typeid(int)) {
-        fos << std::any_cast<int>(ret) << ' ';
-      } else if (ret.type() == typeid(size_t)) {
-        fos << std::any_cast<size_t>(ret) << ' ';
-      } else if (ret.type() == typeid(double)) {
-        fos << std::any_cast<double>(ret) << ' ';
-      } else if (ret.type() == typeid(std::string)) {
-        fos << std::any_cast<std::string>(ret) << ' ';
-      } else if (ret.type() == typeid(Vector_d)) {
-        fos << std::any_cast<Vector_d>(ret) << ' ';
-      } else if (ret.type() == typeid(Vector_i)) {
-        fos << std::any_cast<Vector_i>(ret) << ' ';
-      } else if (ret.type() == typeid(std::vector<double>)) {
-        for (const auto &val: std::any_cast<std::vector<double>>(ret)) {
-          fos << val << ' ';
-        }
-      } else if (ret.type() == typeid(std::vector<size_t>)) {
-        for (const auto &val: std::any_cast<std::vector<size_t>>(ret)) {
-          fos << val << ' ';
-        }
-      } else {
-        throw std::runtime_error("Unsupported type");
-      }
     }
-    fos << std::endl;
+    buffer += '\n';
+    if (buffer.size() >= buffer_limit) {
+      fos.write(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+      buffer.clear();
+    }
   }
+  fos.write(buffer.data(), static_cast<std::streamsize>(buffer.size()));
 }
 
 Config Config::ReadMap(const std::string &lattice_filename,
